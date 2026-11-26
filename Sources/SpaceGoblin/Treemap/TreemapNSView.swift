@@ -1,0 +1,465 @@
+import AppKit
+import Quartz
+
+enum TreemapAction: Int {
+    case quickLook, reveal, open, zoomIn, rescan, ignore, compress, copyPath, trash
+}
+
+final class TreemapNSView: NSView {
+    var onHover: ((TreemapItem?, CGPoint) -> Void)?
+    var onSelect: ((FileNode?) -> Void)?
+    var onZoomIn: ((FileNode) -> Void)?
+    var onZoomOut: (() -> Void)?
+    var onAction: ((TreemapAction, FileNode) -> Void)?
+
+    private(set) var root: FileNode?
+    private(set) var selection: FileNode?
+    private var version = -1
+    private var colorMode: ColorMode = .folder
+    private var animate = true
+
+    private var items: [TreemapItem] = []
+    private var image: CGImage?
+    private var layoutSize: CGSize = .zero
+    private var layoutScale: CGFloat = 0
+    private var hoverIndex: Int?
+    private var selectionIndex: Int?
+    private var magnifyAccumulator: CGFloat = 0
+
+    private struct Transition {
+        let start: CFTimeInterval
+        let duration: CFTimeInterval
+        let zoomIn: Bool
+        let oldImage: CGImage
+        let newImage: CGImage
+        /// Zoom in: the target's rect in the old layout. Zoom out: the old root's rect in the new layout.
+        let rect: CGRect
+    }
+
+    private var transition: Transition?
+    private var displayLink: CADisplayLink?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var isOpaque: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: - Updates from SwiftUI
+
+    func update(root newRoot: FileNode?, version newVersion: Int, selection newSelection: FileNode?,
+                colorMode newMode: ColorMode, animate newAnimate: Bool) {
+        animate = newAnimate
+        let rootChanged = newRoot !== root
+        if rootChanged {
+            let oldRoot = root, oldItems = items, oldImage = image
+            root = newRoot
+            version = newVersion
+            colorMode = newMode
+            rebuild()
+            if animate, let oldRoot, let newRoot, let oldImage, let newImage = image {
+                startTransition(from: oldRoot, to: newRoot, oldItems: oldItems, oldImage: oldImage, newImage: newImage)
+            }
+            DispatchQueue.main.async { [weak self] in self?.refreshHover() }
+        } else if newVersion != version || newMode != colorMode {
+            version = newVersion
+            colorMode = newMode
+            rebuild()
+            DispatchQueue.main.async { [weak self] in self?.refreshHover() }
+        }
+        if newSelection !== selection || rootChanged {
+            selection = newSelection
+            updateSelectionIndex()
+            needsDisplay = true
+            if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
+               panel.dataSource === self {
+                panel.reloadData()
+            }
+        }
+    }
+
+    private func rebuild() {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        guard let root, bounds.width > 4, bounds.height > 4 else {
+            items = []
+            image = nil
+            needsDisplay = true
+            return
+        }
+        items = TreemapLayout.build(root: root, bounds: bounds)
+        image = TreemapRenderer.render(items: items, size: bounds.size, scale: scale, mode: colorMode)
+        layoutSize = bounds.size
+        layoutScale = scale
+        hoverIndex = nil
+        updateSelectionIndex()
+        needsDisplay = true
+    }
+
+    private func updateSelectionIndex() {
+        guard let selection else { selectionIndex = nil; return }
+        selectionIndex = items.firstIndex { $0.node === selection && $0.kind != .aggregate }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Take keyboard focus so Space / Esc / Return work without clicking first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if newSize != layoutSize { rebuild() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let s = window?.backingScaleFactor, s != layoutScale { rebuild() }
+    }
+
+    // MARK: - Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setFillColor(Palette.background.cg())
+        ctx.fill(dirtyRect)
+
+        if let t = transition {
+            drawTransition(t, ctx)
+            return
+        }
+        if let image {
+            drawImage(image, in: CGRect(origin: .zero, size: layoutSize), ctx: ctx)
+        }
+        if let i = selectionIndex, i < items.count {
+            let r = items[i].rect.insetBy(dx: -1, dy: -1)
+            let path = CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)
+            ctx.addPath(path)
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setLineWidth(3)
+            ctx.strokePath()
+            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 2, dy: 2), cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.setStrokeColor(RGB.white.cg(0.8))
+            ctx.setLineWidth(1)
+            ctx.strokePath()
+        }
+        if let i = hoverIndex, i < items.count {
+            let r = items[i].rect
+            let path = CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil)
+            ctx.addPath(path)
+            ctx.setFillColor(RGB.white.cg(0.12))
+            ctx.fillPath()
+            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.setStrokeColor(RGB.white.cg(0.9))
+            ctx.setLineWidth(1.5)
+            ctx.strokePath()
+        }
+    }
+
+    private func drawImage(_ img: CGImage, in rect: CGRect, ctx: CGContext, alpha: CGFloat = 1) {
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        ctx.interpolationQuality = .medium
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(img, in: CGRect(origin: .zero, size: rect.size))
+        ctx.restoreGState()
+    }
+
+    // MARK: - Zoom transitions
+
+    private func startTransition(from oldRoot: FileNode, to newRoot: FileNode, oldItems: [TreemapItem],
+                                 oldImage: CGImage, newImage: CGImage) {
+        var rect: CGRect?
+        var zoomIn = true
+        if newRoot.isDescendant(of: oldRoot) {
+            var target: FileNode? = newRoot
+            while let t = target, t !== oldRoot {
+                if let it = oldItems.first(where: { $0.node === t && $0.kind == .directory }) { rect = it.rect; break }
+                target = t.parent
+            }
+        } else if oldRoot.isDescendant(of: newRoot) {
+            zoomIn = false
+            var target: FileNode? = oldRoot
+            while let t = target, t !== newRoot {
+                if let it = items.first(where: { $0.node === t && $0.kind == .directory }) { rect = it.rect; break }
+                target = t.parent
+            }
+        }
+        guard let rect, rect.width > 1, rect.height > 1 else { return }
+        transition = Transition(start: CACurrentMediaTime(), duration: 0.32, zoomIn: zoomIn,
+                                oldImage: oldImage, newImage: newImage, rect: rect)
+        if displayLink == nil {
+            let link = displayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+        needsDisplay = true
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let t = transition else {
+            link.invalidate()
+            displayLink = nil
+            return
+        }
+        if CACurrentMediaTime() - t.start >= t.duration {
+            transition = nil
+            link.invalidate()
+            displayLink = nil
+        }
+        needsDisplay = true
+    }
+
+    private func drawTransition(_ tr: Transition, _ ctx: CGContext) {
+        let raw = min(1, max(0, (CACurrentMediaTime() - tr.start) / tr.duration))
+        let t = CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
+        let b = CGRect(origin: .zero, size: layoutSize)
+        if tr.zoomIn {
+            let frame = lerp(tr.rect, b, t)
+            drawImage(tr.oldImage, in: mapRect(b, from: tr.rect, to: frame), ctx: ctx)
+            drawImage(tr.newImage, in: frame, ctx: ctx, alpha: min(1, t * 1.6))
+        } else {
+            let frame = lerp(b, tr.rect, t)
+            drawImage(tr.newImage, in: mapRect(b, from: tr.rect, to: frame), ctx: ctx)
+            drawImage(tr.oldImage, in: frame, ctx: ctx, alpha: max(0, 1 - t * 1.4))
+        }
+    }
+
+    private func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
+        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+    }
+
+    /// Where `r` lands if the rect `a` is mapped onto `b`.
+    private func mapRect(_ r: CGRect, from a: CGRect, to b: CGRect) -> CGRect {
+        let sx = b.width / a.width, sy = b.height / a.height
+        return CGRect(x: b.minX + (r.minX - a.minX) * sx, y: b.minY + (r.minY - a.minY) * sy,
+                      width: r.width * sx, height: r.height * sy)
+    }
+
+    // MARK: - Hit testing & hover
+
+    func itemIndex(at p: CGPoint) -> Int? {
+        for i in stride(from: items.count - 1, through: 0, by: -1) where items[i].rect.contains(p) {
+            return i
+        }
+        return nil
+    }
+
+    func rect(for node: FileNode) -> CGRect? {
+        items.first { $0.node === node && $0.kind != .aggregate }?.rect
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        setHover(transition == nil ? itemIndex(at: p) : nil, at: p)
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
+    override func mouseExited(with event: NSEvent) {
+        setHover(nil, at: .zero)
+    }
+
+    private func refreshHover() {
+        guard let window else { return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if bounds.contains(p) && window.isKeyWindow {
+            setHover(itemIndex(at: p), at: p)
+        } else {
+            setHover(nil, at: .zero)
+        }
+    }
+
+    private func setHover(_ idx: Int?, at p: CGPoint) {
+        if idx != hoverIndex {
+            if let old = hoverIndex, old < items.count { setNeedsDisplay(items[old].rect.insetBy(dx: -4, dy: -4)) }
+            if let idx { setNeedsDisplay(items[idx].rect.insetBy(dx: -4, dy: -4)) }
+            hoverIndex = idx
+        }
+        onHover?(idx.map { items[$0] }, p)
+    }
+
+    // MARK: - Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard transition == nil else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let idx = itemIndex(at: p)
+        if event.clickCount == 2, let idx {
+            let item = items[idx]
+            switch item.kind {
+            case .directory: onZoomIn?(item.node)
+            case .aggregate: if item.node !== root { onZoomIn?(item.node) }
+            case .file:
+                onSelect?(item.node)
+                toggleQuickLook()
+            case .freeSpace: break
+            }
+            return
+        }
+        onSelect?(idx.flatMap { selectableNode(items[$0]) })
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        // Mouse "back" button zooms out.
+        if event.buttonNumber == 3 { onZoomOut?() } else { super.otherMouseDown(with: event) }
+    }
+
+    override func magnify(with event: NSEvent) {
+        if event.phase == .began { magnifyAccumulator = 0 }
+        magnifyAccumulator += event.magnification
+        if magnifyAccumulator > 0.35 {
+            magnifyAccumulator = -10  // one zoom per gesture
+            let p = convert(event.locationInWindow, from: nil)
+            if let idx = itemIndex(at: p), let root {
+                // Zoom one level towards the item under the pointer.
+                var node: FileNode? = items[idx].node
+                while let n = node, n.parent !== root { node = n.parent }
+                if let n = node, n.isDirectory, n !== root { onZoomIn?(n) }
+            }
+        } else if magnifyAccumulator < -0.35 && magnifyAccumulator > -5 {
+            magnifyAccumulator = -10
+            onZoomOut?()
+        }
+    }
+
+    private func selectableNode(_ item: TreemapItem) -> FileNode? {
+        switch item.kind {
+        case .file, .directory: item.node
+        case .aggregate: item.node === root ? nil : item.node
+        case .freeSpace: nil
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 49: toggleQuickLook()  // space
+        case 36, 76:  // return / enter
+            if let s = selection, s.isDirectory, s !== root { onZoomIn?(s) }
+        case 53: onZoomOut?()  // escape
+        default: super.keyDown(with: event)
+        }
+    }
+
+    // MARK: - Context menu
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let idx = itemIndex(at: p) else { return nil }
+        let item = items[idx]
+        guard item.kind != .freeSpace else { return nil }
+        let node = item.node
+        onSelect?(node)
+
+        let menu = NSMenu()
+        let title = item.kind == .aggregate
+            ? "\(Fmt.count(item.aggregateCount)) small items in “\(node.displayName)”"
+            : "\(node.displayName) — \(Fmt.size(node.displaySize))"
+        let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+
+        func add(_ title: String, _ action: TreemapAction, symbol: String, enabled: Bool = true) {
+            let mi = NSMenuItem(title: title, action: enabled ? #selector(menuAction(_:)) : nil, keyEquivalent: "")
+            mi.target = self
+            mi.tag = action.rawValue
+            mi.representedObject = node
+            mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            mi.isEnabled = enabled
+            menu.addItem(mi)
+        }
+        add("Quick Look", .quickLook, symbol: "eye")
+        add("Show in Finder", .reveal, symbol: "folder")
+        add("Open", .open, symbol: "arrow.up.forward.app")
+        menu.addItem(.separator())
+        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: node.isDirectory && node !== root)
+        add("Rescan", .rescan, symbol: "arrow.clockwise")
+        add("Ignore", .ignore, symbol: "eye.slash", enabled: node !== root)
+        menu.addItem(.separator())
+        add(node.isDirectory ? "Compress Folder" : "Compress File", .compress, symbol: "archivebox")
+        add("Copy Path", .copyPath, symbol: "doc.on.doc")
+        menu.addItem(.separator())
+        add("Move to Trash", .trash, symbol: "trash", enabled: node !== root)
+        return menu
+    }
+
+    @objc private func menuAction(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? FileNode,
+              let action = TreemapAction(rawValue: sender.tag) else { return }
+        if action == .quickLook {
+            onSelect?(node)
+            DispatchQueue.main.async { [weak self] in self?.toggleQuickLook(forceOpen: true) }
+            return
+        }
+        onAction?(action, node)
+    }
+
+    // MARK: - Quick Look
+
+    func toggleQuickLook(forceOpen: Bool = false) {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if !forceOpen && QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            guard selection != nil else { return }
+            window?.makeFirstResponder(self)
+            panel.makeKeyAndOrderFront(nil)
+            panel.reloadData()
+        }
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+}
+
+extension TreemapNSView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        selection == nil ? 0 : 1
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        selection?.url as NSURL?
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        guard let selection, let r = rect(for: selection), let window else { return .zero }
+        return window.convertToScreen(convert(r, to: nil))
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        if event.type == .keyDown && event.keyCode == 49 {
+            panel.orderOut(nil)
+            return true
+        }
+        return false
+    }
+}

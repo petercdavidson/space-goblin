@@ -1,0 +1,392 @@
+import AppKit
+import SwiftUI
+
+struct TreemapScreen: View {
+    let model: WindowModel
+    private var prefs = Preferences.shared
+
+    init(model: WindowModel) {
+        self.model = model
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
+                                 selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom)
+                .overlay { HoverOverlay(model: model) }
+            StatusBar(model: model)
+        }
+    }
+}
+
+struct TreemapRepresentable: NSViewRepresentable {
+    let model: WindowModel
+    let root: FileNode?
+    let version: Int
+    let selection: FileNode?
+    let colorMode: ColorMode
+    let animate: Bool
+
+    func makeNSView(context: Context) -> TreemapNSView {
+        let v = TreemapNSView(frame: .zero)
+        let model = model
+        v.onHover = { [weak model] item, point in
+            model?.hover = item.map { HoverState(item: $0, point: point) }
+        }
+        v.onSelect = { [weak model] node in model?.selection = node }
+        v.onZoomIn = { [weak model] node in model?.zoom(into: node) }
+        v.onZoomOut = { [weak model] in model?.zoomOut() }
+        v.onAction = { [weak model] action, node in model?.perform(action, on: node) }
+        model.treemapView = v
+        return v
+    }
+
+    func updateNSView(_ v: TreemapNSView, context: Context) {
+        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate)
+    }
+}
+
+// MARK: - Breadcrumbs
+
+struct BreadcrumbBar: View {
+    let model: WindowModel
+
+    var body: some View {
+        let chain = model.focus?.ancestry ?? []
+        let collapsed = chain.count > 5
+        let visible: [FileNode] = collapsed ? [chain[0]] + chain.suffix(3) : chain
+        let hidden: [FileNode] = collapsed ? Array(chain[1..<(chain.count - 3)]) : []
+
+        HStack(spacing: 3) {
+            ForEach(Array(visible.enumerated()), id: \.element.path) { i, node in
+                if i > 0 {
+                    chevron
+                }
+                if collapsed && i == 1 {
+                    Menu {
+                        ForEach(hidden, id: \.path) { n in
+                            Button {
+                                model.navigate(to: n)
+                            } label: {
+                                Label { Text(n.displayName) } icon: { Image(nsImage: Icons.icon(forPath: n.path)) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    chevron
+                }
+                crumb(node, isLast: i == visible.count - 1)
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.compact.right")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.tertiary)
+    }
+
+    private func crumb(_ node: FileNode, isLast: Bool) -> some View {
+        Button {
+            model.navigate(to: node)
+        } label: {
+            HStack(spacing: 5) {
+                Image(nsImage: Icons.icon(forPath: node.path))
+                    .resizable()
+                    .frame(width: 16, height: 16)
+                Text(node.displayName)
+                    .fontWeight(isLast ? .semibold : .regular)
+                    .lineLimit(1)
+                if isLast {
+                    Text(Fmt.size(node.usedDisplaySize))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(node.path)
+    }
+}
+
+// MARK: - Toolbar menus
+
+struct OptionsMenu: View {
+    let model: WindowModel
+    @Bindable private var prefs = Preferences.shared
+
+    init(model: WindowModel) {
+        self.model = model
+    }
+
+    var body: some View {
+        Menu {
+            Picker("Color By", selection: $prefs.colorMode) {
+                ForEach(ColorMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Toggle("Show Info on Hover", isOn: $prefs.showHoverInfo)
+            Toggle("Animate Zooming", isOn: $prefs.animateZoom)
+            Divider()
+            Button("Zoom Out") { model.zoomOut() }.disabled(!model.canZoomOut)
+            Button("Go to Top") { if let r = model.result?.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
+            Divider()
+            Button("Rescan") { model.rescanAll() }
+            Button("Show in Finder") { model.performOnSelection(.reveal) }
+            Divider()
+            Button("Full Disk Access…") { Permissions.openFullDiskAccessSettings() }
+        } label: {
+            Label("Options", systemImage: "gearshape")
+        }
+        .help("View options")
+    }
+}
+
+struct IgnoreMenu: View {
+    @Bindable private var prefs = Preferences.shared
+
+    var body: some View {
+        Menu {
+            Section("Ignore") {
+                Toggle("Free Space", isOn: $prefs.hideFreeSpace)
+                Toggle("Hidden Files", isOn: $prefs.hideHidden)
+                Toggle("Restricted Files", isOn: $prefs.hideRestricted)
+            }
+            if !prefs.ignoredPaths.isEmpty {
+                Section("Ignored Items") {
+                    ForEach(prefs.ignoredPaths, id: \.self) { path in
+                        Toggle(Fmt.abbreviate(path), isOn: Binding(
+                            get: { true },
+                            set: { if !$0 { prefs.unignore(path) } }
+                        ))
+                    }
+                }
+            }
+            Divider()
+            Button("Clear List") { prefs.clearIgnored() }
+                .disabled(prefs.ignoredPaths.isEmpty)
+        } label: {
+            Label("Ignore", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
+        }
+        .help(activeCount > 0 ? "\(activeCount) ignore rule(s) active" : "Hide free space, hidden files, restricted files or specific items")
+    }
+
+    private var activeCount: Int {
+        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + prefs.ignoredPaths.count
+    }
+}
+
+// MARK: - Hover info
+
+struct HoverOverlay: View {
+    let model: WindowModel
+    @State private var cardSize = CGSize(width: 300, height: 140)
+
+    var body: some View {
+        GeometryReader { geo in
+            if Preferences.shared.showHoverInfo, let hover = model.hover {
+                let p = hover.point
+                let w = cardSize.width, h = cardSize.height
+                let x: CGFloat = {
+                    var x = p.x + 18
+                    if x + w > geo.size.width - 8 { x = p.x - w - 14 }
+                    return max(8, x)
+                }()
+                let y: CGFloat = {
+                    var y = p.y + 22
+                    if y + h > geo.size.height - 8 { y = p.y - h - 14 }
+                    return max(8, y)
+                }()
+                HoverCard(item: hover.item, focus: model.focus)
+                    .fixedSize()
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+                    .offset(x: x, y: y)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+struct HoverCard: View {
+    let item: TreemapItem
+    let focus: FileNode?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                icon.frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.headline).lineLimit(2)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Divider()
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+                GridRow {
+                    label("Size")
+                    HStack(spacing: 6) {
+                        Text(Fmt.size(item.size)).monospacedDigit()
+                        if let focus, focus.displaySize > 0 {
+                            Text(Fmt.percent(item.size, of: focus.displaySize)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if item.kind == .directory {
+                    GridRow {
+                        label("Files")
+                        Text(Fmt.count(item.node.fileCount)).monospacedDigit()
+                    }
+                }
+                if item.kind == .directory || item.kind == .file {
+                    GridRow {
+                        label("Modified")
+                        Text(Fmt.date(item.node.modifiedDate))
+                    }
+                }
+                if item.kind != .freeSpace {
+                    GridRow(alignment: .top) {
+                        label("Full Path")
+                        Text(item.node.path)
+                            .lineLimit(4)
+                            .truncationMode(.middle)
+                            .frame(width: 230, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .font(.callout)
+            if item.kind != .aggregate && item.kind != .freeSpace {
+                badges
+            }
+        }
+        .padding(12)
+        .frame(width: 320, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.12)))
+        .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+    }
+
+    @ViewBuilder private var badges: some View {
+        let f = item.node.flags
+        if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) {
+            HStack(spacing: 6) {
+                if f.contains(.unreadable) { badge("No access", "lock.fill", .orange) }
+                else if f.contains(.restricted) { badge("Owned by another user", "lock", .secondary) }
+                if f.contains(.hidden) { badge("Hidden", "eye.slash", .secondary) }
+            }
+        }
+    }
+
+    private func badge(_ text: String, _ symbol: String, _ style: some ShapeStyle) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.caption)
+            .foregroundStyle(style)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: Capsule())
+    }
+
+    private func label(_ s: String) -> some View {
+        Text(s).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch item.kind {
+        case .freeSpace:
+            Image(systemName: "internaldrive").font(.system(size: 24)).foregroundStyle(.secondary)
+        case .aggregate:
+            Image(systemName: "square.grid.3x3.fill").font(.system(size: 22)).foregroundStyle(Palette.base(item.colorIndex).color)
+        default:
+            Image(nsImage: Icons.icon(forPath: item.node.path)).resizable()
+        }
+    }
+
+    private var title: String {
+        switch item.kind {
+        case .aggregate: "\(Fmt.count(item.aggregateCount)) smaller items"
+        case .freeSpace: "Free Space"
+        default: item.node.displayName
+        }
+    }
+
+    private var subtitle: String {
+        switch item.kind {
+        case .aggregate: "in \(item.node.displayName)"
+        case .freeSpace: "Available on \(item.node.root.displayName)"
+        case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
+        case .file:
+            Preferences.shared.colorMode == .fileType ? item.category.title : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")
+        }
+    }
+}
+
+// MARK: - Status bar
+
+struct StatusBar: View {
+    let model: WindowModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let focus = model.focus {
+                Text("\(Fmt.size(focus.usedDisplaySize)) · \(Fmt.count(focus.fileCount)) files")
+                    .monospacedDigit()
+            }
+            if let r = model.result {
+                Text("Scanned \(Fmt.shortDate(r.date)) in \(Fmt.duration(r.duration))")
+                    .foregroundStyle(.tertiary)
+                if r.unreadableCount > 0 {
+                    Button {
+                        Permissions.openFullDiskAccessSettings()
+                    } label: {
+                        Label("\(Fmt.count(r.unreadableCount)) folders couldn’t be read", systemImage: "exclamationmark.triangle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.orange)
+                    .help("macOS blocked access to some folders. Click to open Full Disk Access settings.")
+                }
+            }
+            Spacer()
+            if Preferences.shared.colorMode == .fileType {
+                legend
+            } else if let s = model.selection {
+                HStack(spacing: 5) {
+                    Image(nsImage: Icons.icon(forPath: s.path)).resizable().frame(width: 14, height: 14)
+                    Text(s.displayName).lineLimit(1).truncationMode(.middle)
+                    Text(Fmt.size(s.displaySize)).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .frame(maxWidth: 360, alignment: .trailing)
+            } else {
+                Text("Double-click to zoom in · Esc to zoom out · Space for Quick Look")
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: 28)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 10) {
+            ForEach(model.categoryTotals().prefix(7), id: \.0) { cat, size in
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(cat.rgb.color).frame(width: 9, height: 9)
+                    Text(cat.title)
+                    Text(Fmt.size(size)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+    }
+}

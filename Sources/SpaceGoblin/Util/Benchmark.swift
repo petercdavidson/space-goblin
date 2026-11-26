@@ -1,0 +1,32 @@
+import Foundation
+
+/// Command-line scan for testing the scanner and layout without the UI.
+enum Benchmark {
+    static func run(path: String) -> Never {
+        let scanner = Scanner(path: path, filter: FilterOptions())
+        let sem = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: ScanResult?
+        Task.detached {
+            result = await scanner.scan()
+            sem.signal()
+        }
+        sem.wait()
+        guard let r = result else {
+            print("scan failed")
+            exit(1)
+        }
+        print("path:        \(r.rootPath)  (volume: \(r.isVolume))")
+        print("files:       \(r.fileCount)")
+        print("dirs:        \(r.dirCount)")
+        print("unreadable:  \(r.unreadableCount)")
+        print("size:        \(r.root.size) bytes (\(ByteCountFormatter.string(fromByteCount: r.root.size, countStyle: .file)))")
+        print(String(format: "time:        %.2fs", r.duration))
+        let t0 = Date()
+        let items = TreemapLayout.build(root: r.root, bounds: CGRect(x: 0, y: 0, width: 1400, height: 900))
+        print(String(format: "layout:      %d items in %.1fms", items.count, Date().timeIntervalSince(t0) * 1000))
+        for c in r.root.children.prefix(8) {
+            print("  \(ByteCountFormatter.string(fromByteCount: c.displaySize, countStyle: .file).padding(toLength: 10, withPad: " ", startingAt: 0)) \(c.name)")
+        }
+        exit(0)
+    }
+}

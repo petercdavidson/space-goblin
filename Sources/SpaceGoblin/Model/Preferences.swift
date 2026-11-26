@@ -1,0 +1,111 @@
+import Foundation
+import Observation
+
+enum ColorMode: String, CaseIterable, Identifiable {
+    case folder
+    case fileType
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .folder: "Folder"
+        case .fileType: "File Type"
+        }
+    }
+}
+
+/// App-wide settings, persisted in UserDefaults and shared by all windows.
+@Observable @MainActor
+final class Preferences {
+    static let shared = Preferences()
+
+    @ObservationIgnored private let defaults = UserDefaults.standard
+
+    var colorMode: ColorMode { didSet { defaults.set(colorMode.rawValue, forKey: "colorMode") } }
+    var showHoverInfo: Bool { didSet { defaults.set(showHoverInfo, forKey: "showHoverInfo") } }
+    var animateZoom: Bool { didSet { defaults.set(animateZoom, forKey: "animateZoom") } }
+    var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
+    var hideRestricted: Bool { didSet { defaults.set(hideRestricted, forKey: "hideRestricted") } }
+    var hideFreeSpace: Bool { didSet { defaults.set(hideFreeSpace, forKey: "hideFreeSpace") } }
+    var ignoredPaths: [String] { didSet { defaults.set(ignoredPaths, forKey: "ignoredPaths") } }
+
+    private init() {
+        let d = UserDefaults.standard
+        d.register(defaults: [
+            "showHoverInfo": true,
+            "animateZoom": true,
+        ])
+        colorMode = ColorMode(rawValue: d.string(forKey: "colorMode") ?? "") ?? .folder
+        showHoverInfo = d.bool(forKey: "showHoverInfo")
+        animateZoom = d.bool(forKey: "animateZoom")
+        hideHidden = d.bool(forKey: "hideHidden")
+        hideRestricted = d.bool(forKey: "hideRestricted")
+        hideFreeSpace = d.bool(forKey: "hideFreeSpace")
+        ignoredPaths = d.stringArray(forKey: "ignoredPaths") ?? []
+    }
+
+    var filter: FilterOptions {
+        FilterOptions(hideHidden: hideHidden, hideRestricted: hideRestricted,
+                      hideFreeSpace: hideFreeSpace, ignoredPaths: Set(ignoredPaths))
+    }
+
+    func ignore(_ path: String) {
+        guard !ignoredPaths.contains(path) else { return }
+        ignoredPaths.append(path)
+    }
+
+    func unignore(_ path: String) {
+        ignoredPaths.removeAll { $0 == path }
+    }
+
+    func clearIgnored() {
+        ignoredPaths.removeAll()
+    }
+}
+
+// MARK: - Recents
+
+struct RecentScan: Codable, Identifiable, Hashable {
+    var path: String
+    var date: Date
+    var size: Int64
+    var fileCount: Int
+    var id: String { path }
+}
+
+@Observable @MainActor
+final class RecentsStore {
+    static let shared = RecentsStore()
+    private static let key = "recentScans"
+
+    private(set) var items: [RecentScan] = []
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let decoded = try? JSONDecoder().decode([RecentScan].self, from: data) {
+            items = decoded
+        }
+    }
+
+    func record(path: String, size: Int64, fileCount: Int, date: Date = Date()) {
+        items.removeAll { $0.path == path }
+        items.insert(RecentScan(path: path, date: date, size: size, fileCount: fileCount), at: 0)
+        if items.count > 25 { items.removeLast(items.count - 25) }
+        save()
+    }
+
+    func remove(_ path: String) {
+        items.removeAll { $0.path == path }
+        save()
+    }
+
+    func clear() {
+        items.removeAll()
+        save()
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+}
