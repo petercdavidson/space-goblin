@@ -7,6 +7,12 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.4.1 (build 7) — 2026-12-02
+
+- **Fix:** `build.sh` could produce an app whose executable still carried the previous version
+  number, because the Swift build didn't relink when only `Info.plist` changed. It now always
+  relinks, so the version shown always matches.
+
 ## 2.4.0 (build 6) — 2026-12-02
 
 - **Best-guess live map.** While scanning, the treemap is laid out from everything read so far,

@@ -12,8 +12,11 @@ APP="build/$APP_NAME.app"
 OUTPUT_DIR="${OUTPUT_DIR-$HOME/Library/CloudStorage/Dropbox-Personal/My Scripts and Utilities}"
 
 echo "▸ Compiling (release)…"
-swift build -c release
 BIN="$(swift build -c release --show-bin-path)/SpaceGoblin"
+# Info.plist is embedded at link time, but SwiftPM doesn't relink when only the plist changes,
+# so remove the old executable to make sure a version bump always lands in the binary.
+rm -f "$BIN"
+swift build -c release
 
 if [ ! -f Resources/AppIcon.icns ]; then
     echo "▸ Generating app icon…"
