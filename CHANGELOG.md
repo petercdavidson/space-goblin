@@ -7,6 +7,13 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.1.1 (build 3) — 2026-12-02
+
+- **Fix:** network (SMB) drives and other non-APFS volumes showed as 100% full with 0 bytes free.
+  macOS reports 0 "important usage" capacity for those volumes, which was used instead of the
+  real available space. Space Goblin now uses the larger of the two values, on both the Home
+  screen and the treemap's Free Space block.
+
 ## 2.1 (build 2) — 2026-12-02
 
 - **Read-only.** Space Goblin no longer creates, modifies, moves, or deletes files, or changes

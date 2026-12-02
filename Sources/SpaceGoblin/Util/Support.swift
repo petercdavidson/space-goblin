@@ -88,6 +88,12 @@ struct VolumeInfo: Identifiable, Hashable {
     var used: Int64 { max(0, total - free) }
     var fractionUsed: Double { total > 0 ? Double(used) / Double(total) : 0 }
 
+    /// Free space for a volume. `volumeAvailableCapacityForImportantUsage` includes purgeable space on
+    /// APFS, but reports 0 (not nil) on SMB, HFS+, exFAT and other volumes, so take the larger value.
+    static func freeSpace(_ v: URLResourceValues) -> Int64 {
+        max(v.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v.volumeAvailableCapacity ?? 0))
+    }
+
     static func mounted() -> [VolumeInfo] {
         let keys: [URLResourceKey] = [
             .volumeLocalizedNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
@@ -100,7 +106,7 @@ struct VolumeInfo: Identifiable, Hashable {
             guard let v = try? url.resourceValues(forKeys: Set(keys)),
                   v.volumeIsBrowsable ?? true,
                   let total = v.volumeTotalCapacity, total > 0 else { return nil }
-            let free = v.volumeAvailableCapacityForImportantUsage ?? Int64(v.volumeAvailableCapacity ?? 0)
+            let free = VolumeInfo.freeSpace(v)
             return VolumeInfo(path: url.path, name: v.volumeLocalizedName ?? url.lastPathComponent,
                               total: Int64(total), free: free,
                               isRemovable: (v.volumeIsRemovable ?? false) || (v.volumeIsEjectable ?? false))

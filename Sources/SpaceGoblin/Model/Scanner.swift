@@ -131,7 +131,7 @@ final class Scanner: @unchecked Sendable {
 
         if isVolume,
            let v = try? URL(fileURLWithPath: rootPath).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) {
-            let free = v.volumeAvailableCapacityForImportantUsage ?? Int64(v.volumeAvailableCapacity ?? 0)
+            let free = VolumeInfo.freeSpace(v)
             if free > 0 {
                 let fs = FileNode(name: "Free Space", kind: .freeSpace, size: free)
                 fs.parent = root
