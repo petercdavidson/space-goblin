@@ -7,6 +7,11 @@ import Observation
 /// While scanning, the tree grows on the main thread: every refresh takes the directory reads
 /// the scanner's workers have finished, attaches them, and recomputes sizes for just the parts
 /// that changed. A directory loses its `.scanning` flag once everything under it has been read.
+///
+/// A directory that's still scanning keeps its children in a fixed order: finished items first,
+/// in the order they finished (its own files, then each subfolder as it completes), followed by
+/// the subfolders still being read. The treemap draws only the finished ones, in that order, so
+/// a newly finished folder takes space from the "still scanning" block instead of moving others.
 @Observable @MainActor
 final class ScanSession: Identifiable {
     enum State { case scanning, done, failed, cancelled }
@@ -41,7 +46,6 @@ final class ScanSession: Identifiable {
     @ObservationIgnored private let scanner: Scanner
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastRefresh = Date.distantPast
-    @ObservationIgnored private var unscanned: FileNode?
     @ObservationIgnored private var appliedFilter: FilterOptions
 
     private var prefs: Preferences { .shared }
@@ -57,23 +61,14 @@ final class ScanSession: Identifiable {
         self.estimate = scanner.estimatedTotal
         self.appliedFilter = Preferences.shared.filter
 
-        // A disk is drawn at its full size from the start: free space, what's been scanned,
-        // and a placeholder for the rest that shrinks as folders fill in.
-        if isVolume && root.kind == .directory {
-            if let fs = Scanner.freeSpaceNode(forVolume: self.path) { attach(fs) }
-            if let est = estimate, est > 0 {
-                let u = FileNode(name: "Not Scanned Yet", kind: .unscanned, size: est)
-                attach(u)
-                unscanned = u
-            }
+        // A disk is drawn at its full size from the start: free space, finished folders, and
+        // (drawn by the layout) a "still scanning" block for the rest that shrinks as folders finish.
+        if isVolume && root.kind == .directory, let fs = Scanner.freeSpaceNode(forVolume: self.path) {
+            fs.parent = root
+            root.children.append(fs)
         }
         root.markDirty()
         root.applyFilters(appliedFilter)
-    }
-
-    private func attach(_ node: FileNode) {
-        node.parent = root
-        root.children.append(node)
     }
 
     func begin() {
@@ -106,14 +101,10 @@ final class ScanSession: Identifiable {
     /// Attaches the directory reads finished since the last refresh and recomputes sizes.
     private func refresh() {
         lastRefresh = Date()
-        let (reads, bytes) = scanner.takeReads()
+        let (reads, _) = scanner.takeReads()
         guard !reads.isEmpty else { return }
         let t0 = CFAbsoluteTimeGetCurrent()
         for r in reads { apply(r) }
-        if let u = unscanned, let est = estimate {
-            u.size = max(0, est - bytes)
-            root.markDirty()
-        }
         applyCurrentFilters()
         if ProcessInfo.processInfo.environment["SG_TRACE"] != nil {
             print(String(format: "refresh: %d reads in %.1fms", reads.count, (CFAbsoluteTimeGetCurrent() - t0) * 1000))
@@ -123,9 +114,16 @@ final class ScanSession: Identifiable {
     private func apply(_ read: Scanner.DirectoryRead) {
         let dir = read.node
         if !read.ok { dir.flags.insert([.unreadable, .restricted]) }
-        var subdirs: Int32 = 0
-        for c in read.children where c.kind == .directory { subdirs += 1 }
-        dir.children.append(contentsOf: read.children)
+        // Files are finished as soon as they're read: largest first, then the subfolders.
+        var files: [FileNode] = []
+        var dirs: [FileNode] = []
+        for c in read.children {
+            if c.kind == .directory { dirs.append(c) } else { files.append(c) }
+        }
+        files.sort { $0.size > $1.size }
+        let subdirs = Int32(dirs.count)
+        dir.children.append(contentsOf: files)
+        dir.children.append(contentsOf: dirs)
         dir.pendingSubdirs = subdirs
         dir.markDirty()
         if subdirs == 0 { complete(dir) }
@@ -136,7 +134,14 @@ final class ScanSession: Identifiable {
         var n = dir
         while true {
             n.flags.remove(.scanning)
+            n.markDirty()  // so it gets sorted by size now that it's whole
             guard let p = n.parent else { return }
+            // Move it to the end of the parent's finished items (unfinished ones sit at the tail).
+            let boundary = p.children.count - Int(p.pendingSubdirs)
+            if let i = p.children[boundary...].firstIndex(where: { $0 === n }), i != boundary {
+                p.children.remove(at: i)
+                p.children.insert(n, at: boundary)
+            }
             p.pendingSubdirs -= 1
             if p.pendingSubdirs > 0 { return }
             n = p
@@ -153,12 +158,8 @@ final class ScanSession: Identifiable {
             return
         }
         refresh()  // the workers are done, so this takes everything that's left
-        if let u = unscanned {
-            root.children.removeAll { $0 === u }
-            unscanned = nil
-            root.markDirty()
-        }
         root.flags.remove(.scanning)  // only matters for an empty folder
+        root.markDirty()
         progress = scanner.snapshot
         result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
                             fileCount: r.fileCount, dirCount: r.dirCount, unreadableCount: r.unreadableCount,

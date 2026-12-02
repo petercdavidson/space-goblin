@@ -73,23 +73,15 @@ enum TreemapRenderer {
         switch item.kind {
         case .directory:
             let fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode)
-            let scanning = item.node.flags.contains(.scanning)
             let path = roundedPath(r, radius: item.depth == 0 ? 5 : 4)
             ctx.addPath(path)
             ctx.setFillColor(fill.cg())
             ctx.fillPath()
             if r.width > 3 && r.height > 3 {
                 ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: item.depth == 0 ? 4.5 : 3.5))
-                if scanning {
-                    // Still being read: a lighter dashed outline.
-                    ctx.setStrokeColor(fill.mix(.white, 0.55).cg(0.9))
-                    ctx.setLineDash(phase: 0, lengths: [4, 3])
-                } else {
-                    ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
-                }
+                ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
                 ctx.setLineWidth(1)
                 ctx.strokePath()
-                ctx.setLineDash(phase: 0, lengths: [])
             }
             if item.expanded {
                 // Subtle inset area behind children.
@@ -103,7 +95,7 @@ enum TreemapRenderer {
                 }
             }
             if r.width >= 26 && r.height >= 13 {
-                drawHeader(name: item.node.name, size: item.node.displaySize, scanning: scanning, in: r, fill: fill)
+                drawHeader(name: item.node.name, size: item.node.displaySize, in: r, fill: fill)
             }
 
         case .file:
@@ -247,17 +239,18 @@ enum TreemapRenderer {
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
             if r.width >= 80 && r.height >= 34 {
-                drawPill(lines: ["Not scanned yet", "≈ " + Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
+                let size = (item.node.isRoot && item.node.root.children.contains { $0.isPseudo } ? "≈ " : "") + Fmt.size(item.size)
+                drawPill(lines: ["Still scanning", size], in: r, ctx: ctx)
             }
         }
     }
 
-    private static func drawHeader(name: String, size: Int64, scanning: Bool, in r: CGRect, fill: RGB) {
+    private static func drawHeader(name: String, size: Int64, in r: CGRect, fill: RGB) {
         let t = fill.prefersDarkText ? darkText : lightText
         let textRect = CGRect(x: r.minX + 6, y: r.minY + 2, width: r.width - 12, height: 14)
         var nameRect = textRect
         if r.width > 110 {
-            let sizeStr = (scanning ? Fmt.size(size) + "…" : Fmt.size(size)) as NSString
+            let sizeStr = Fmt.size(size) as NSString
             let sw = sizeStr.size(withAttributes: t.headerSize).width
             let nw = (name as NSString).size(withAttributes: t.header).width
             if nw + sw + 14 <= textRect.width {

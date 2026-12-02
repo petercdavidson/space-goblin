@@ -44,7 +44,7 @@ counts folders macOS refused to let it read.
 - Nested folders with name and size headers. Files are drawn as page icons with a folded
   corner and show their name and size.
 - Items too small to draw are combined into an "N items" grid tile.
-- On a whole-disk scan, **Free Space** appears as a striped block.
+- On a whole-disk scan, **Free Space** appears as a striped block on the right.
 - **Hover** shows a card with icon, name, size, % of the current view, file count, modified
   date, full path, and hidden/restricted badges.
 - **Breadcrumbs** in the toolbar (click any level; long paths collapse into a menu), plus Home
@@ -64,10 +64,12 @@ counts folders macOS refused to let it read.
 **Scanner**
 - Multi-threaded `readdir`/`fstatat` walker. Reports allocated size on disk (matches `du`),
   counts hard links once, and skips other mounted volumes and APFS system-volume duplicates.
-- **Live treemap**: the map opens right away and fills in as folders are read (refreshing
-  about every ¾ s with a quick crossfade), so you can hover, zoom, and Quick Look mid-scan.
-  Folders still being read have a dashed outline and a "…" after their size. On a whole-disk
-  scan, a dotted **Not scanned yet** block stands in for the rest and shrinks as the scan goes.
+- **Live treemap**: the map opens right away and each folder appears once it's fully scanned,
+  so you can hover, zoom, and Quick Look mid-scan. Finished folders fill columns from the left in
+  the order they finish and never move; a dotted **Still scanning** block on the right holds the
+  rest and shrinks as the scan goes (hover it to see what's being read, double-click to look
+  inside). Refreshes come about every ¾ s with a quick crossfade; when the scan ends the map
+  switches to the usual largest-first layout.
 - A progress strip under the map shows files, size, elapsed time, % (for disks), and the current
   path, with **Cancel Scan** (⌘.). Rescanning a single folder waits until the scan finishes.
 

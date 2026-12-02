@@ -7,8 +7,6 @@ final class FileNode: @unchecked Sendable {
         case file
         case directory
         case freeSpace
-        /// Placeholder for the part of a disk a live scan hasn't reached yet.
-        case unscanned
     }
 
     struct Flags: OptionSet, Sendable {
@@ -79,10 +77,10 @@ final class FileNode: @unchecked Sendable {
         return n
     }
 
-    /// Free space and not-yet-scanned placeholders, which aren't real files.
-    var isPseudo: Bool { kind == .freeSpace || kind == .unscanned }
+    /// Free space, which isn't a real file.
+    var isPseudo: Bool { kind == .freeSpace }
 
-    /// Display size not counting free-space / not-yet-scanned pseudo nodes.
+    /// Display size not counting a free-space pseudo node.
     var usedDisplaySize: Int64 {
         var s = displaySize
         if isRoot {
@@ -170,7 +168,7 @@ extension FileNode {
             switch kind {
             case .freeSpace: if o.hideFreeSpace { excluded = true }
             case .file: if o.hideRestricted && flags.contains(.restricted) { excluded = true }
-            case .directory, .unscanned: break
+            case .directory: break
             }
             if o.hideHidden && flags.contains(.hidden) { excluded = true }
         }
@@ -202,7 +200,11 @@ extension FileNode {
         }
         size = total
         fileCount = count
-        if !hidden && children.count > 1 { children.sort { $0.displaySize > $1.displaySize } }
+        // Largest first, free space last. A folder still being scanned keeps its children in the
+        // order they finished (see ScanSession), so what's already drawn doesn't move.
+        if !hidden && children.count > 1 && !flags.contains(.scanning) {
+            children.sort { a, b in a.isPseudo != b.isPseudo ? b.isPseudo : a.displaySize > b.displaySize }
+        }
         displaySize = hidden ? 0 : shown
     }
 }

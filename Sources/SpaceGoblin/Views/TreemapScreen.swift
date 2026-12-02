@@ -18,10 +18,12 @@ struct TreemapScreen: View {
         VStack(spacing: 0) {
             TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
                                  selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom,
-                                 scanning: model.isScanning)
+                                 scanning: model.isScanning, scanEstimate: model.scanEstimate)
                 .overlay { HoverOverlay(model: model) }
                 .overlay {
-                    if let s = model.session, s.isScanning, (model.focus ?? s.root).displaySize == 0 {
+                    // Until something under the current folder has finished.
+                    if let s = model.session, s.isScanning, let f = model.focus, f.flags.contains(.scanning),
+                       !f.children.contains(where: { $0.displaySize > 0 && ($0.isPseudo || !$0.flags.contains(.scanning)) }) {
                         ScanPlaceholder(session: s)
                     }
                 }
@@ -56,6 +58,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     let colorMode: ColorMode
     let animate: Bool
     let scanning: Bool
+    let scanEstimate: Int64?
 
     func makeNSView(context: Context) -> TreemapNSView {
         let v = TreemapNSView(frame: .zero)
@@ -72,7 +75,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ v: TreemapNSView, context: Context) {
-        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate, scanning: scanning)
+        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate, scanning: scanning, scanEstimate: scanEstimate)
     }
 }
 
@@ -299,6 +302,9 @@ struct HoverCard: View {
             .font(.callout)
             if item.kind == .directory || item.kind == .file {
                 badges
+            } else if item.kind == .unscanned && item.aggregateCount > 0 {
+                Label("Double-click to look inside", systemImage: "magnifyingglass")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(12)
@@ -350,16 +356,26 @@ struct HoverCard: View {
         switch item.kind {
         case .aggregate: "\(Fmt.count(item.aggregateCount)) smaller items"
         case .freeSpace: "Free Space"
-        case .unscanned: "Not scanned yet"
+        case .unscanned: "Still scanning"
         default: item.node.displayName
         }
+    }
+
+    /// Names of the biggest folders still being read under a "still scanning" block.
+    private var inProgress: String {
+        let names = item.node.children
+            .filter { $0.flags.contains(.scanning) && !$0.flags.contains(.excluded) }
+            .sorted { $0.displaySize > $1.displaySize }
+            .map(\.name)
+        guard let first = names.first else { return "" }
+        return names.count == 1 ? first : names.count == 2 ? "\(first) and \(names[1])" : "\(first) and \(names.count - 1) more"
     }
 
     private var subtitle: String {
         switch item.kind {
         case .aggregate: "in \(item.node.displayName)"
         case .freeSpace: "Available on \(item.node.root.displayName)"
-        case .unscanned: "In use, not reached by the scan yet"
+        case .unscanned: inProgress.isEmpty ? "Not read yet" : "Reading " + inProgress
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
         case .file:
             Preferences.shared.colorMode == .fileType ? item.category.title : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")

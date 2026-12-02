@@ -50,7 +50,7 @@ struct ScanPlaceholder: View {
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
             Text("Scanning “\(session.displayName)”…")
                 .font(.title2.weight(.semibold))
-            Text("Folders appear here as they’re read. You can look around while the scan continues.")
+            Text("Folders appear here as each one finishes. You can look around while the scan continues.")
                 .foregroundStyle(.secondary)
             ProgressView().controlSize(.small).padding(.top, 4)
         }

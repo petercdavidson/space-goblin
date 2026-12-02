@@ -15,7 +15,10 @@ enum SelfTest {
             guard n.isDirectory else { return true }
             let s = n.children.filter { !$0.isPseudo }.reduce(Int64(0)) { $0 + $1.size }
             let c = n.children.reduce(0) { $0 + $1.fileCount }
-            let sorted = zip(n.children, n.children.dropFirst()).allSatisfy { $0.displaySize >= $1.displaySize }
+            // Largest first, free space last.
+            let sorted = zip(n.children, n.children.dropFirst()).allSatisfy {
+                $0.isPseudo == $1.isPseudo ? $0.displaySize >= $1.displaySize : $1.isPseudo
+            }
             return s == n.size && c == n.fileCount && sorted && n.pendingSubdirs == 0
                 && n.children.allSatisfy { $0.parent === n && consistent($0) }
         }
@@ -28,16 +31,24 @@ enum SelfTest {
             m.open(path: path)
             check(m.screen == .treemap && m.isScanning, "treemap shows while scanning")
             var sawPartial = false
+            var finishedOrder: [ObjectIdentifier] = []
+            var orderStable = true
             while m.isScanning {
-                if let r = m.root, r.children.contains(where: { !$0.isPseudo }), r.flags.contains(.scanning) { sawPartial = true }
+                if let r = m.root, r.flags.contains(.scanning) {
+                    // Finished items under a scanning folder may only be appended, never reordered.
+                    let now = r.children.filter { !$0.isPseudo && !$0.flags.contains(.scanning) }.map(ObjectIdentifier.init)
+                    if !now.starts(with: finishedOrder) { orderStable = false }
+                    finishedOrder = now
+                    if !now.isEmpty { sawPartial = true }
+                }
                 await wait(0.05)
             }
+            check(orderStable, "finished folders keep their order while scanning")
             guard let root = m.result?.root else { print("scan failed"); exit(1) }
             print("scanned \(root.path): \(root.fileCount) files, \(root.size) bytes")
             print("  (partial tree visible during scan: \(sawPartial); live scan took \(Fmt.duration(m.result?.duration ?? 0)))")
             check(consistent(root), "tree sizes consistent after live scan")
             check(!anyFlag(root, [.scanning, .dirty]), "no folders left marked scanning or dirty")
-            check(!root.children.contains { $0.kind == .unscanned }, "not-scanned placeholder removed")
 
             // The incrementally built tree must match a one-shot scan of the same folder.
             let direct = Scanner(path: path, filter: Preferences.shared.filter)
@@ -88,6 +99,15 @@ enum SelfTest {
                 m.applyFilters()
                 check(root.displaySize == shown, "unignore restores size")
             }
+            // Column layout: a newly finished item taken from the "still scanning" space leaves
+            // earlier columns where they were, and the pseudo blocks stay on the right.
+            let box = CGRect(x: 0, y: 0, width: 1200, height: 800)
+            let before = TreemapLayout.split([50, 30, 80, 20, 5, 300, 100], pseudoFrom: 5, in: box)
+            let after = TreemapLayout.split([50, 30, 80, 20, 5, 40, 260, 100], pseudoFrom: 6, in: box)
+            func same(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.minX - b.minX) + abs(a.minY - b.minY) + abs(a.width - b.width) + abs(a.height - b.height) < 0.01 }
+            check((0..<3).allSatisfy { same(before[$0], after[$0]) }, "column layout keeps earlier items in place")
+            check(after[6].maxX == box.maxX && after[7].maxX == box.maxX && after[6].minX >= after[0...5].map(\.maxX).max()!,
+                  "free and scanning blocks on the right")
             let items = TreemapLayout.build(root: root, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
             check(!items.isEmpty, "layout produces \(items.count) items")
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")

@@ -45,6 +45,7 @@ final class TreemapNSView: NSView {
     private var isZooming: Bool { transition.map { $0.kind != .crossfade } ?? false }
     /// The tree is still growing (a live scan): refreshes crossfade, and folder rescans are off.
     private(set) var isScanning = false
+    private var scanEstimate: Int64?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -62,8 +63,9 @@ final class TreemapNSView: NSView {
     // MARK: - Updates from SwiftUI
 
     func update(root newRoot: FileNode?, version newVersion: Int, selection newSelection: FileNode?,
-                colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool) {
+                colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool, scanEstimate: Int64?) {
         animate = newAnimate
+        self.scanEstimate = scanEstimate
         let wasScanning = isScanning
         isScanning = scanning
         let rootChanged = newRoot !== root
@@ -107,7 +109,7 @@ final class TreemapNSView: NSView {
             needsDisplay = true
             return
         }
-        items = TreemapLayout.build(root: root, bounds: bounds)
+        items = TreemapLayout.build(root: root, bounds: bounds, scanEstimate: scanEstimate)
         image = TreemapRenderer.render(items: items, size: bounds.size, scale: scale, mode: colorMode)
         layoutSize = bounds.size
         layoutScale = scale
@@ -342,7 +344,13 @@ final class TreemapNSView: NSView {
             case .file:
                 onSelect?(item.node)
                 toggleQuickLook()
-            case .freeSpace, .unscanned: break
+            case .unscanned:
+                // Look inside the biggest folder that's still being read.
+                if let n = item.node.children.filter({ $0.flags.contains(.scanning) && !$0.flags.contains(.excluded) })
+                    .max(by: { $0.displaySize < $1.displaySize }) {
+                    onZoomIn?(n)
+                }
+            case .freeSpace: break
             }
             return
         }

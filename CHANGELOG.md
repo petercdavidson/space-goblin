@@ -7,6 +7,18 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.3.0 (build 5) — 2026-12-02
+
+- **No more jumping during scans.** A folder now appears on the treemap only once it's completely
+  scanned, and folders are placed in the order they finish, filling columns from the left. Each
+  new one takes its space from the gray **Still scanning** block, so the ones already shown stay
+  where they are. When the scan ends, the map switches to the usual largest-first layout.
+- **Free space and Still scanning are always on the right**, in their own column (along the
+  bottom in a tall folder), during and after the scan.
+- Hovering the Still scanning block names the folders being read. **Double-click it** to look
+  inside the biggest one, which uses the same rules.
+- Removed the dashed "still scanning" folder outlines, since unfinished folders aren't drawn now.
+
 ## 2.2.0 (build 4) — 2026-12-02
 
 - **Live treemap while scanning.** The treemap opens as soon as a scan starts and fills in as

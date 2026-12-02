@@ -43,6 +43,8 @@ final class WindowModel {
     var root: FileNode? { session?.root }
     var treeVersion: Int { session?.treeVersion ?? 0 }
     var isScanning: Bool { session?.isScanning == true }
+    /// During a live disk scan, the bytes in use on the disk (the treemap's full size).
+    var scanEstimate: Int64? { isScanning ? session?.estimate : nil }
 
     var title: String {
         switch screen {
@@ -278,7 +280,7 @@ final class WindowModel {
             case .directory:
                 let cat = inherited ?? ((n.flags.contains(.package) && n.fileExtension == "app") ? .application : nil)
                 for c in n.children { walk(c, cat) }
-            case .freeSpace, .unscanned: break
+            case .freeSpace: break
             }
         }
         walk(focus, nil)
