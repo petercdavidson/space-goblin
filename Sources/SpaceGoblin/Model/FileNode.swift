@@ -200,9 +200,8 @@ extension FileNode {
         }
         size = total
         fileCount = count
-        // Largest first, free space last. A folder still being scanned keeps its children in the
-        // order they finished (see ScanSession), so what's already drawn doesn't move.
-        if !hidden && children.count > 1 && !flags.contains(.scanning) {
+        // Largest first, free space last (so it lands in the treemap's lower-right corner).
+        if !hidden && children.count > 1 {
             children.sort { a, b in a.isPseudo != b.isPseudo ? b.isPseudo : a.displaySize > b.displaySize }
         }
         displaySize = hidden ? 0 : shown

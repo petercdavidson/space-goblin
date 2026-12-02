@@ -7,6 +7,21 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.4.0 (build 6) — 2026-12-02
+
+- **Best-guess live map.** While scanning, the treemap is laid out from everything read so far,
+  including folders that aren't finished, so it shifts as the scan goes and ends up as the final
+  map. Folders sit to the upper left; **Free Space** and (on whole-disk scans) the **Still
+  scanning** block always go last, in the lower-right corner, during and after the scan.
+- **Look-only while building.** Clicking, double-clicking, right-clicking, pinching, zoom keys and
+  breadcrumbs are off until the scan finishes, so nothing moves out from under the pointer.
+  Hovering still shows the info card. A folder you were zoomed into before a rescan is restored
+  when the scan finishes.
+- **Choose what to watch while scanning:** the **Live Map**, or a **Progress** screen with a
+  progress bar and stats. Pick it under Options → While Scanning or in Settings, or switch
+  mid-scan with Show Progress / Show Live Map. Live Map is the default.
+- Replaces 2.3's completion-order layout and the double-click into the Still scanning block.
+
 ## 2.3.0 (build 5) — 2026-12-02
 
 - **No more jumping during scans.** A folder now appears on the treemap only once it's completely

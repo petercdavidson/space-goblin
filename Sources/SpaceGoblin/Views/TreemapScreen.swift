@@ -15,29 +15,18 @@ struct TreemapScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
-                                 selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom,
-                                 scanning: model.isScanning, scanEstimate: model.scanEstimate)
-                .overlay { HoverOverlay(model: model) }
-                .overlay {
-                    // Until something under the current folder has finished.
-                    if let s = model.session, s.isScanning, let f = model.focus, f.flags.contains(.scanning),
-                       !f.children.contains(where: { $0.displaySize > 0 && ($0.isPseudo || !$0.flags.contains(.scanning)) }) {
-                        ScanPlaceholder(session: s)
-                    }
-                }
-            if let s = model.session, s.isScanning {
-                ScanProgressBar(model: model, session: s)
+        Group {
+            if let s = model.session, s.isScanning, prefs.scanDisplay == .progress {
+                ScanProgressView(model: model, session: s)
+            } else {
+                map
             }
-            StatusBar(model: model)
         }
-        .onChange(of: model.treeVersion) { model.sessionDidRefresh() }
         .onChange(of: SessionState(id: model.session?.id, state: model.session?.state)) { old, new in
             guard old.id == new.id, old.state == .scanning, let s = model.session else { return }
             switch new.state {
             case .done:
-                model.sessionDidRefresh()
+                model.sessionDidFinish()
                 if let r = s.result {
                     model.showToast("Scan complete: \(Fmt.size(r.root.size)) in \(Fmt.duration(r.duration))", systemImage: "checkmark.circle")
                 }
@@ -46,6 +35,25 @@ struct TreemapScreen: View {
                 model.showAlert("Couldn’t scan “\(Fmt.abbreviate(s.path))”", "The folder may no longer exist or you may not have permission to read it.")
             default: break
             }
+        }
+    }
+
+    private var map: some View {
+        VStack(spacing: 0) {
+            TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
+                                 selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom,
+                                 scanning: model.isScanning, scanEstimate: model.scanEstimate)
+                .overlay { HoverOverlay(model: model) }
+                .overlay {
+                    // Until the first bytes arrive.
+                    if let s = model.session, s.isScanning, s.root.displaySize == 0, s.estimate == nil {
+                        ScanPlaceholder(session: s)
+                    }
+                }
+            if let s = model.session, s.isScanning {
+                ScanProgressBar(model: model, session: s)
+            }
+            StatusBar(model: model)
         }
     }
 }
@@ -170,6 +178,10 @@ struct OptionsMenu: View {
             }
             .pickerStyle(.inline)
             Divider()
+            Picker("While Scanning", selection: $prefs.scanDisplay) {
+                ForEach(ScanDisplay.allCases) { Text($0.title).tag($0) }
+            }
+            Divider()
             Toggle("Show Info on Hover", isOn: $prefs.showHoverInfo)
             Toggle("Animate Zooming", isOn: $prefs.animateZoom)
             Divider()
@@ -177,7 +189,7 @@ struct OptionsMenu: View {
             Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
             Divider()
             Button(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }
-            Button("Show in Finder") { model.performOnSelection(.reveal) }
+            Button("Show in Finder") { model.performOnSelection(.reveal) }.disabled(!model.isInteractive)
             Divider()
             Button("Full Disk Access…") { Permissions.openFullDiskAccessSettings() }
         } label: {
@@ -302,9 +314,6 @@ struct HoverCard: View {
             .font(.callout)
             if item.kind == .directory || item.kind == .file {
                 badges
-            } else if item.kind == .unscanned && item.aggregateCount > 0 {
-                Label("Double-click to look inside", systemImage: "magnifyingglass")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(12)
@@ -375,7 +384,7 @@ struct HoverCard: View {
         switch item.kind {
         case .aggregate: "in \(item.node.displayName)"
         case .freeSpace: "Available on \(item.node.root.displayName)"
-        case .unscanned: inProgress.isEmpty ? "Not read yet" : "Reading " + inProgress
+        case .unscanned: inProgress.isEmpty ? "Space in use that hasn’t been read yet" : "Reading " + inProgress
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
         case .file:
             Preferences.shared.colorMode == .fileType ? item.category.title : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")

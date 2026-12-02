@@ -239,8 +239,7 @@ enum TreemapRenderer {
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
             if r.width >= 80 && r.height >= 34 {
-                let size = (item.node.isRoot && item.node.root.children.contains { $0.isPseudo } ? "≈ " : "") + Fmt.size(item.size)
-                drawPill(lines: ["Still scanning", size], in: r, ctx: ctx)
+                drawPill(lines: ["Still scanning", "≈ " + Fmt.size(item.size)], in: r, ctx: ctx)
             }
         }
     }

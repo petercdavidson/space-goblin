@@ -133,6 +133,9 @@ struct SettingsView: View {
                 Picker("Color by", selection: $prefs.colorMode) {
                     ForEach(ColorMode.allCases) { Text($0.title).tag($0) }
                 }
+                Picker("While scanning, show", selection: $prefs.scanDisplay) {
+                    ForEach(ScanDisplay.allCases) { Text($0.title).tag($0) }
+                }
                 Toggle("Show info when hovering", isOn: $prefs.showHoverInfo)
                 Toggle("Animate zooming", isOn: $prefs.animateZoom)
             }

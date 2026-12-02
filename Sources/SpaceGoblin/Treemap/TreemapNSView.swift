@@ -43,7 +43,8 @@ final class TreemapNSView: NSView {
     private var displayLink: CADisplayLink?
     /// True while a zoom animation runs (clicks and hover wait for it; a crossfade doesn't block them).
     private var isZooming: Bool { transition.map { $0.kind != .crossfade } ?? false }
-    /// The tree is still growing (a live scan): refreshes crossfade, and folder rescans are off.
+    /// The tree is still growing (a live scan): refreshes crossfade, and clicking, zooming and
+    /// the context menu are off because the layout keeps moving. Hover still works.
     private(set) var isScanning = false
     private var scanEstimate: Int64?
 
@@ -333,7 +334,7 @@ final class TreemapNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard !isZooming else { return }
+        guard !isZooming, !isScanning else { return }
         let p = convert(event.locationInWindow, from: nil)
         let idx = itemIndex(at: p)
         if event.clickCount == 2, let idx {
@@ -344,13 +345,7 @@ final class TreemapNSView: NSView {
             case .file:
                 onSelect?(item.node)
                 toggleQuickLook()
-            case .unscanned:
-                // Look inside the biggest folder that's still being read.
-                if let n = item.node.children.filter({ $0.flags.contains(.scanning) && !$0.flags.contains(.excluded) })
-                    .max(by: { $0.displaySize < $1.displaySize }) {
-                    onZoomIn?(n)
-                }
-            case .freeSpace: break
+            case .freeSpace, .unscanned: break
             }
             return
         }
@@ -359,10 +354,11 @@ final class TreemapNSView: NSView {
 
     override func otherMouseDown(with event: NSEvent) {
         // Mouse "back" button zooms out.
-        if event.buttonNumber == 3 { onZoomOut?() } else { super.otherMouseDown(with: event) }
+        if event.buttonNumber == 3 { if !isScanning { onZoomOut?() } } else { super.otherMouseDown(with: event) }
     }
 
     override func magnify(with event: NSEvent) {
+        guard !isScanning else { return }
         if event.phase == .began { magnifyAccumulator = 0 }
         magnifyAccumulator += event.magnification
         if magnifyAccumulator > 0.35 {
@@ -389,6 +385,7 @@ final class TreemapNSView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard !isScanning else { super.keyDown(with: event); return }
         switch event.keyCode {
         case 49: toggleQuickLook()  // space
         case 36, 76:  // return / enter
@@ -401,6 +398,7 @@ final class TreemapNSView: NSView {
     // MARK: - Context menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        guard !isScanning else { return nil }
         let p = convert(event.locationInWindow, from: nil)
         guard let idx = itemIndex(at: p) else { return nil }
         let item = items[idx]
@@ -430,7 +428,7 @@ final class TreemapNSView: NSView {
         add("Show in Finder", .reveal, symbol: "folder")
         menu.addItem(.separator())
         add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: node.isDirectory && node !== root)
-        add("Rescan", .rescan, symbol: "arrow.clockwise", enabled: !isScanning || node.isRoot)
+        add("Rescan", .rescan, symbol: "arrow.clockwise", )
         add("Ignore", .ignore, symbol: "eye.slash", enabled: node !== root)
         menu.addItem(.separator())
         add("Copy Path", .copyPath, symbol: "doc.on.doc")

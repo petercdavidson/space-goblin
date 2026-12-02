@@ -33,7 +33,7 @@ final class WindowModel {
     @ObservationIgnored private var legendCache: (key: ObjectIdentifier, version: Int, date: Date, value: [(FileCategory, Int64)])?
     /// Where each session was zoomed to when this window last left it.
     @ObservationIgnored private var lastFocus: [UUID: String] = [:]
-    /// A folder to zoom into once a running scan reaches it (after a rescan or `--focus`).
+    /// A folder to zoom into once the running scan finishes (after a rescan or `--focus`).
     @ObservationIgnored private var pendingFocusPath: String?
 
     private var prefs: Preferences { .shared }
@@ -86,8 +86,9 @@ final class WindowModel {
         session = s
         s.applyCurrentFilters()  // the ignore settings may have changed while it was in the background
         let target = restoreFocusPath ?? lastFocus[s.id]
-        focus = target.flatMap { s.root.descendant(atPath: $0) } ?? s.root
-        pendingFocusPath = (s.isScanning && focus === s.root) ? target : nil
+        // While a scan builds the map, the view stays at the top (no zooming until it's done).
+        focus = s.isScanning ? s.root : (target.flatMap { s.root.descendant(atPath: $0) } ?? s.root)
+        pendingFocusPath = s.isScanning ? target : nil
         selection = nil
         hover = nil
         screen = .treemap
@@ -116,15 +117,11 @@ final class WindowModel {
         }
     }
 
-    /// Called on every tree refresh of the shown session.
-    func sessionDidRefresh() {
+    /// Called when the shown session's scan finishes.
+    func sessionDidFinish() {
         guard let s = session, let p = pendingFocusPath else { return }
-        if focus !== s.root || !s.isScanning {
-            pendingFocusPath = nil  // the user has moved on, or the folder no longer exists
-        } else if let n = s.root.descendant(atPath: p) {
-            focus = n
-            pendingFocusPath = nil
-        }
+        pendingFocusPath = nil
+        if focus === s.root, let n = s.root.descendant(atPath: p) { focus = n }
     }
 
     func goHome() {
@@ -140,10 +137,14 @@ final class WindowModel {
 
     // MARK: - Navigation
 
-    var canZoomOut: Bool { screen == .treemap && focus?.parent != nil }
+    /// Clicking, zooming and other actions on the map wait for the scan to finish, since the
+    /// layout keeps shifting until then. Hovering still works.
+    var isInteractive: Bool { screen == .treemap && !isScanning }
+
+    var canZoomOut: Bool { isInteractive && focus?.parent != nil }
 
     func zoom(into node: FileNode) {
-        guard node.isDirectory, node !== focus else { return }
+        guard isInteractive, node.isDirectory, node !== focus else { return }
         focus = node
         selection = nil
         hover = nil
@@ -154,14 +155,14 @@ final class WindowModel {
     }
 
     func zoomOut() {
-        guard let f = focus, let p = f.parent else { return }
+        guard isInteractive, let f = focus, let p = f.parent else { return }
         focus = p
         selection = f
         hover = nil
     }
 
     func navigate(to node: FileNode) {
-        guard node !== focus else { return }
+        guard isInteractive, node !== focus else { return }
         let old = focus
         focus = node
         selection = old.flatMap { o in o.isDescendant(of: node) ? o.ancestry.first { $0.parent === node } : nil }
@@ -201,7 +202,7 @@ final class WindowModel {
     }
 
     func performOnSelection(_ action: TreemapAction) {
-        guard let node = selection ?? focus else { return }
+        guard isInteractive, let node = selection ?? focus else { return }
         perform(action, on: node)
     }
 

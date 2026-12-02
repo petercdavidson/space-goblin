@@ -31,19 +31,17 @@ enum SelfTest {
             m.open(path: path)
             check(m.screen == .treemap && m.isScanning, "treemap shows while scanning")
             var sawPartial = false
-            var finishedOrder: [ObjectIdentifier] = []
-            var orderStable = true
+            var blocked = true
             while m.isScanning {
-                if let r = m.root, r.flags.contains(.scanning) {
-                    // Finished items under a scanning folder may only be appended, never reordered.
-                    let now = r.children.filter { !$0.isPseudo && !$0.flags.contains(.scanning) }.map(ObjectIdentifier.init)
-                    if !now.starts(with: finishedOrder) { orderStable = false }
-                    finishedOrder = now
-                    if !now.isEmpty { sawPartial = true }
+                if let r = m.root, r.flags.contains(.scanning), let d = r.children.first(where: \.isDirectory) {
+                    sawPartial = true
+                    // The map is look-only while it's building.
+                    m.zoom(into: d)
+                    if m.focus !== r || m.isInteractive { blocked = false }
                 }
                 await wait(0.05)
             }
-            check(orderStable, "finished folders keep their order while scanning")
+            check(blocked, "no zooming while the scan builds the map")
             guard let root = m.result?.root else { print("scan failed"); exit(1) }
             print("scanned \(root.path): \(root.fileCount) files, \(root.size) bytes")
             print("  (partial tree visible during scan: \(sawPartial); live scan took \(Fmt.duration(m.result?.duration ?? 0)))")
@@ -99,15 +97,11 @@ enum SelfTest {
                 m.applyFilters()
                 check(root.displaySize == shown, "unignore restores size")
             }
-            // Column layout: a newly finished item taken from the "still scanning" space leaves
-            // earlier columns where they were, and the pseudo blocks stay on the right.
+            // Free space / still scanning go last, which squarify puts in the bottom-right corner.
             let box = CGRect(x: 0, y: 0, width: 1200, height: 800)
-            let before = TreemapLayout.split([50, 30, 80, 20, 5, 300, 100], pseudoFrom: 5, in: box)
-            let after = TreemapLayout.split([50, 30, 80, 20, 5, 40, 260, 100], pseudoFrom: 6, in: box)
-            func same(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.minX - b.minX) + abs(a.minY - b.minY) + abs(a.width - b.width) + abs(a.height - b.height) < 0.01 }
-            check((0..<3).allSatisfy { same(before[$0], after[$0]) }, "column layout keeps earlier items in place")
-            check(after[6].maxX == box.maxX && after[7].maxX == box.maxX && after[6].minX >= after[0...5].map(\.maxX).max()!,
-                  "free and scanning blocks on the right")
+            let rects = TreemapLayout.squarify([300, 120, 80, 50, 20, 260, 100], in: box)
+            check(abs(rects[6].maxX - box.maxX) < 0.01 && abs(rects[6].maxY - box.maxY) < 0.01, "last block in the lower-right corner")
+            check(rects[0].minX == box.minX && rects[0].minY == box.minY, "largest block in the upper-left corner")
             let items = TreemapLayout.build(root: root, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
             check(!items.isEmpty, "layout produces \(items.count) items")
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")

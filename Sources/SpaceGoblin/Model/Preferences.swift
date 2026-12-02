@@ -13,6 +13,21 @@ enum ColorMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// What a window shows while its scan runs.
+enum ScanDisplay: String, CaseIterable, Identifiable {
+    /// The treemap, built from what's been read so far (look-only until the scan finishes).
+    case liveMap
+    /// A progress screen with stats.
+    case progress
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .liveMap: "Live Map"
+        case .progress: "Progress"
+        }
+    }
+}
+
 /// App-wide settings, persisted in UserDefaults and shared by all windows.
 @Observable @MainActor
 final class Preferences {
@@ -21,6 +36,7 @@ final class Preferences {
     @ObservationIgnored private let defaults = UserDefaults.standard
 
     var colorMode: ColorMode { didSet { defaults.set(colorMode.rawValue, forKey: "colorMode") } }
+    var scanDisplay: ScanDisplay { didSet { defaults.set(scanDisplay.rawValue, forKey: "scanDisplay") } }
     var showHoverInfo: Bool { didSet { defaults.set(showHoverInfo, forKey: "showHoverInfo") } }
     var animateZoom: Bool { didSet { defaults.set(animateZoom, forKey: "animateZoom") } }
     var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
@@ -35,6 +51,7 @@ final class Preferences {
             "animateZoom": true,
         ])
         colorMode = ColorMode(rawValue: d.string(forKey: "colorMode") ?? "") ?? .folder
+        scanDisplay = ScanDisplay(rawValue: d.string(forKey: "scanDisplay") ?? "") ?? .liveMap
         showHoverInfo = d.bool(forKey: "showHoverInfo")
         animateZoom = d.bool(forKey: "animateZoom")
         hideHidden = d.bool(forKey: "hideHidden")

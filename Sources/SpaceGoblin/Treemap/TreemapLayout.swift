@@ -8,8 +8,7 @@ struct TreemapItem {
         /// Many items too small to draw individually, lumped together.
         case aggregate
         case freeSpace
-        /// A folder's contents that a live scan hasn't finished reading. `node` is that folder,
-        /// `aggregateSize` the space, `aggregateCount` the number of unfinished subfolders.
+        /// During a live disk scan, the space not read yet. `node` is the root, `aggregateSize` the space.
         case unscanned
     }
 
@@ -56,34 +55,27 @@ enum TreemapLayout {
                                        category: FileCategory?, parent: Int, estimate: Int64? = nil,
                                        into items: inout [TreemapItem]) {
         guard rect.width >= 2, rect.height >= 2 else { return }
-        // While a folder is being scanned, only its finished items are drawn (in the order they
-        // finished); everything else is one "still scanning" block.
-        let live = node.flags.contains(.scanning)
         var kids: [FileNode] = []
         var free: [FileNode] = []
         var total: Int64 = 0
-        var unfinished = 0
         for c in node.children where !c.flags.contains(.excluded) && c.displaySize > 0 {
             if c.kind == .freeSpace {
                 free.append(c)
-            } else if live && c.flags.contains(.scanning) {
-                unfinished += 1
             } else {
                 kids.append(c)
                 total += c.displaySize
             }
         }
+        // During a live disk scan, the part of the disk not read yet.
         var pending: Int64 = 0
-        if live {
-            let soFar = node.usedDisplaySize
-            pending = max(0, (node.isRoot ? max(soFar, estimate ?? 0) : soFar) - total)
+        if node.isRoot, node.flags.contains(.scanning), let estimate {
+            pending = max(0, estimate - total)
         }
         let freeTotal = free.reduce(Int64(0)) { $0 + $1.displaySize }
         let grand = total + pending + freeTotal
         guard grand > 0 else { return }
 
-        // Items too small to draw are lumped into one cell. Children are normally largest first,
-        // but not in a folder that's still scanning, so check each one.
+        // Items too small to draw are lumped into one cell.
         let scale = Double(rect.width * rect.height) / Double(grand)
         var shown: [FileNode] = []
         var aggCount = 0
@@ -107,7 +99,8 @@ enum TreemapLayout {
         let freeStart = values.count
         values += free.map { Double($0.displaySize) }
 
-        let rects = split(values, pseudoFrom: pendingIndex >= 0 ? pendingIndex : freeStart, in: rect)
+        // Largest first, then still scanning and free space, which squarify leaves in the lower right.
+        let rects = squarify(values, in: rect)
         for (i, raw) in rects.enumerated() {
             let r = align(raw).insetBy(dx: gap, dy: gap)
             guard r.width >= 1, r.height >= 1 else { continue }
@@ -123,7 +116,6 @@ enum TreemapLayout {
             }
             if i == pendingIndex {
                 var item = TreemapItem(kind: .unscanned, node: node, rect: r, depth: depth, colorIndex: ci, category: .other)
-                item.aggregateCount = unfinished
                 item.aggregateSize = pending
                 item.parent = parent
                 items.append(item)
@@ -163,36 +155,6 @@ enum TreemapLayout {
         }
     }
 
-    /// Lays out `values[..<pseudoFrom]` (real items) on the left in columns, and the rest ("still
-    /// scanning", free space) stacked in one column on the right. Column widths depend only on
-    /// their own contents, so items appended during a scan never move the columns before them.
-    /// A tall rect is turned sideways: rows from the top, the pseudo items along the bottom.
-    static func split(_ values: [Double], pseudoFrom: Int, in rect: CGRect) -> [CGRect] {
-        guard pseudoFrom < values.count else { return squarify(values, in: rect) }
-        let real = Array(values[..<pseudoFrom]), pseudo = Array(values[pseudoFrom...])
-        let realSum = real.reduce(0, +), pseudoSum = pseudo.reduce(0, +)
-        guard realSum + pseudoSum > 0 else { return [CGRect](repeating: .zero, count: values.count) }
-        let wide = rect.width >= rect.height
-        let frac = CGFloat(realSum / (realSum + pseudoSum))
-        let (main, side) = wide
-            ? rect.divided(atDistance: rect.width * frac, from: .minXEdge)
-            : rect.divided(atDistance: rect.height * frac, from: .minYEdge)
-        var rects = squarify(real, in: main, strips: wide ? .columns : .rows)
-        // Stack the pseudo items: top to bottom in a right-hand column (or left to right along the bottom).
-        var offset: CGFloat = 0
-        for v in pseudo {
-            let f = pseudoSum > 0 ? CGFloat(v / pseudoSum) : 0
-            if wide {
-                rects.append(CGRect(x: side.minX, y: side.minY + offset, width: side.width, height: side.height * f))
-                offset += side.height * f
-            } else {
-                rects.append(CGRect(x: side.minX + offset, y: side.minY, width: side.width * f, height: side.height))
-                offset += side.width * f
-            }
-        }
-        return rects
-    }
-
     /// Snap to whole points so edges stay crisp.
     private static func align(_ r: CGRect) -> CGRect {
         let x0 = r.minX.rounded(), y0 = r.minY.rounded()
@@ -200,13 +162,9 @@ enum TreemapLayout {
         return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
-    enum Strips { case columns, rows }
-
     /// Squarified treemap (Bruls, Huizing, van Wijk). Best with `values` sorted descending.
-    /// With `strips`, every strip is a column (filling from the left) or a row (from the top)
-    /// instead of whichever suits the remaining space, so appending items never moves the strips
-    /// before them.
-    static func squarify(_ values: [Double], in rect: CGRect, strips: Strips? = nil) -> [CGRect] {
+    /// Fills from the top left; the last value always ends up in the bottom-right corner.
+    static func squarify(_ values: [Double], in rect: CGRect) -> [CGRect] {
         var result = [CGRect](repeating: .zero, count: values.count)
         let total = values.reduce(0, +)
         guard total > 0, rect.width > 0, rect.height > 0 else { return result }
@@ -223,8 +181,7 @@ enum TreemapLayout {
         while i < areas.count {
             let w = Double(remaining.width), h = Double(remaining.height)
             if w <= 0 || h <= 0 { break }
-            let useColumn = strips.map { $0 == .columns } ?? (w >= h)
-            let side = useColumn ? h : w
+            let side = min(w, h)
             var end = i + 1
             var sum = areas[i]
             var best = worst(areas[i], areas[i], sum, side)
@@ -237,7 +194,7 @@ enum TreemapLayout {
                 end += 1
             }
             let isLast = end >= areas.count
-            if useColumn {
+            if w >= h {
                 // Column on the left.
                 let colW = isLast ? w : sum / h
                 var y = Double(remaining.minY)

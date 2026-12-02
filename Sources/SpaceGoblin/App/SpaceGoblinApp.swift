@@ -103,7 +103,7 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Navigate") {
-            let inTreemap = model?.screen == .treemap
+            let inTreemap = model?.isInteractive == true
             Button("Zoom In") { model?.zoomIntoSelection() }
                 .keyboardShortcut(.downArrow, modifiers: .command)
                 .disabled(!inTreemap || model?.selection?.isDirectory != true)
@@ -126,13 +126,13 @@ struct AppCommands: Commands {
             Divider()
             Button("Rescan") { model?.rescanAll() }
                 .keyboardShortcut("r")
-                .disabled(!inTreemap || model?.session == nil)
+                .disabled(model?.screen != .treemap || model?.session == nil)
             Button("Rescan Selection") { if let s = model?.selection { model?.rescan(s) } }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(!inTreemap || model?.selection == nil || model?.isScanning == true)
             Button("Cancel Scan") { model?.cancelScan() }
                 .keyboardShortcut(".")
-                .disabled(!inTreemap || model?.isScanning != true)
+                .disabled(model?.screen != .treemap || model?.isScanning != true)
             Divider()
             Button("Ignore Selection") { if let s = model?.selection { model?.ignore(s) } }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
