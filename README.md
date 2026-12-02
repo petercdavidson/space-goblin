@@ -25,6 +25,18 @@ For the most complete results, give the app **Full Disk Access** (System Setting
 Security → Full Disk Access). The Home screen shows a banner when it's off, and the status bar
 counts folders macOS refused to let it read.
 
+### Code signing
+`build.sh` signs with a self-signed certificate named **Space Goblin Local Signing** when it's in
+the login keychain. macOS then recognizes every build as the same app (by bundle ID and
+certificate), so Full Disk Access survives rebuilds and updates. Without the certificate, it signs
+ad hoc, and each build counts as a new app that needs Full Disk Access granted again.
+`SIGN_ID= ./build.sh` forces ad hoc; `SIGN_ID="Other Name" ./build.sh` uses another identity.
+
+To set it up on another Mac that builds Space Goblin, create a self-signed code-signing
+certificate with that name (Keychain Access → Certificate Assistant → Create a Certificate,
+type “Code Signing”). The private key stays in the keychain; never commit it. Macs that only run
+the app from Dropbox don't need the certificate.
+
 ## Features
 
 **Home screen**

@@ -40,8 +40,17 @@ cp "$BIN" "$APP/Contents/MacOS/SpaceGoblin"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-echo "▸ Signing (ad hoc)…"
-codesign --force --sign - --timestamp=none "$APP" >/dev/null
+# Sign with the local "Space Goblin Local Signing" certificate when it's in the keychain, so macOS
+# sees every build as the same app and Full Disk Access survives rebuilds. Without it, sign ad hoc
+# (then each build is a new app to macOS and needs Full Disk Access granted again).
+SIGN_ID="${SIGN_ID-Space Goblin Local Signing}"
+if [ -n "$SIGN_ID" ] && security find-certificate -c "$SIGN_ID" >/dev/null 2>&1; then
+    echo "▸ Signing with “$SIGN_ID”…"
+    codesign --force --sign "$SIGN_ID" --timestamp=none "$APP" >/dev/null
+else
+    echo "▸ Signing (ad hoc)…"
+    codesign --force --sign - --timestamp=none "$APP" >/dev/null
+fi
 
 if [ -n "$OUTPUT_DIR" ]; then
     if [ -d "$OUTPUT_DIR" ]; then

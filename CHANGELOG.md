@@ -7,6 +7,13 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.6.1 (build 10) — 2026-12-02
+
+- **Full Disk Access now survives rebuilds.** `build.sh` signs with a local self-signed
+  certificate (“Space Goblin Local Signing”) when it's in the keychain, instead of ad hoc. macOS
+  now identifies the app by bundle ID and certificate rather than by a per-build fingerprint, so
+  Full Disk Access granted once keeps working across updates. Falls back to ad hoc without it.
+
 ## 2.6.0 (build 9) — 2026-12-02
 
 - **See which folders couldn't be read.** Clicking the orange "N folders couldn't be read" warning
