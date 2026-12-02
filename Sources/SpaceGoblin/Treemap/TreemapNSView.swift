@@ -66,6 +66,7 @@ final class TreemapNSView: NSView {
     func update(root newRoot: FileNode?, version newVersion: Int, selection newSelection: FileNode?,
                 colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool, scanEstimate: Int64?) {
         animate = newAnimate
+        let estimateChanged = scanEstimate != self.scanEstimate
         self.scanEstimate = scanEstimate
         let wasScanning = isScanning
         isScanning = scanning
@@ -81,7 +82,7 @@ final class TreemapNSView: NSView {
                 startTransition(from: oldRoot, to: newRoot, oldItems: oldItems, oldImage: oldImage, newImage: newImage)
             }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
-        } else if newVersion != version || newMode != colorMode {
+        } else if newVersion != version || newMode != colorMode || estimateChanged {
             let oldImage = image
             version = newVersion
             colorMode = newMode

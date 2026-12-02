@@ -11,6 +11,10 @@ struct SpaceGoblinApp: App {
         if let i = args.firstIndex(of: "--bench"), i + 1 < args.count {
             Benchmark.run(path: args[i + 1])
         }
+        if let i = args.firstIndex(of: "--snapshot-strip"), i + 3 < args.count, let w = Double(args[i + 3]) {
+            let (path, out) = (args[i + 1], args[i + 2])
+            MainActor.assumeIsolated { Snapshot.strip(path: path, out: out, width: w) }
+        }
         if let i = args.firstIndex(of: "--snapshot"), i + 2 < args.count {
             let (path, out, scanning) = (args[i + 1], args[i + 2], args.contains("--scanning"))
             MainActor.assumeIsolated { Snapshot.run(path: path, out: out, scanning: scanning) }

@@ -43,6 +43,8 @@ final class Preferences {
     var hideRestricted: Bool { didSet { defaults.set(hideRestricted, forKey: "hideRestricted") } }
     var hideFreeSpace: Bool { didSet { defaults.set(hideFreeSpace, forKey: "hideFreeSpace") } }
     var hideUnaccounted: Bool { didSet { defaults.set(hideUnaccounted, forKey: "hideUnaccounted") } }
+    /// Live disk scans: leave out the "Still scanning" block so what's been read fills the map.
+    var hideUnscanned: Bool { didSet { defaults.set(hideUnscanned, forKey: "hideUnscanned") } }
     var ignoredPaths: [String] { didSet { defaults.set(ignoredPaths, forKey: "ignoredPaths") } }
 
     private init() {
@@ -59,6 +61,7 @@ final class Preferences {
         hideRestricted = d.bool(forKey: "hideRestricted")
         hideFreeSpace = d.bool(forKey: "hideFreeSpace")
         hideUnaccounted = d.bool(forKey: "hideUnaccounted")
+        hideUnscanned = d.bool(forKey: "hideUnscanned")
         ignoredPaths = d.stringArray(forKey: "ignoredPaths") ?? []
     }
 

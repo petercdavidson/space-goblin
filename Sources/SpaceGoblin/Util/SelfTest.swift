@@ -113,6 +113,17 @@ enum SelfTest {
             let rects = TreemapLayout.squarify([300, 120, 80, 50, 20, 260, 100], in: box)
             check(abs(rects[6].maxX - box.maxX) < 0.01 && abs(rects[6].maxY - box.maxY) < 0.01, "last block in the lower-right corner")
             check(rects[0].minX == box.minX && rects[0].minY == box.minY, "largest block in the upper-left corner")
+            // During a disk scan, the "Still scanning" block appears only when given the estimate
+            // (WindowModel leaves it out when Ignore → Still Scanning Space is on).
+            let live = FileNode(name: "/", kind: .directory, flags: [.scanning])
+            let f = FileNode(name: "a", kind: .file, size: 100)
+            f.parent = live
+            live.children = [f]
+            live.applyFilters(FilterOptions())
+            let withBlock = TreemapLayout.build(root: live, bounds: box, scanEstimate: 1000)
+            let without = TreemapLayout.build(root: live, bounds: box, scanEstimate: nil)
+            check(withBlock.contains { $0.kind == .unscanned } && !without.contains { $0.kind == .unscanned }
+                  && without.first?.rect.width ?? 0 > box.width - 10, "hiding still-scanning space gives the map the full area")
             let items = TreemapLayout.build(root: root, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
             check(!items.isEmpty, "layout produces \(items.count) items")
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")

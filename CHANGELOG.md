@@ -7,6 +7,16 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.7.0 (build 11) — 2026-12-02
+
+- **Hide Still scanning space.** During a whole-disk scan, the live map can leave out the
+  "Still scanning" block so what's been read so far fills the whole map. Toggle it with
+  **Hide Unscanned / Show Unscanned** on the progress strip, Ignore → Still Scanning Space, or in
+  Settings. The setting is remembered.
+- The progress strip keeps its buttons whole in narrow windows; the folder path, then the
+  "clicking unlocks when done" hint, give way first.
+- New developer flag: `--snapshot-strip <folder> <out.png> <width>` renders the progress strip.
+
 ## 2.6.1 (build 10) — 2026-12-02
 
 - **Full Disk Access now survives rebuilds.** `build.sh` signs with a local self-signed

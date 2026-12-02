@@ -142,6 +142,7 @@ struct SettingsView: View {
             Section("Ignore") {
                 Toggle("Free space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
+                Toggle("Still-scanning space (while a disk scan runs)", isOn: $prefs.hideUnscanned)
                 Toggle("Hidden files", isOn: $prefs.hideHidden)
                 Toggle("Restricted files (owned by other users)", isOn: $prefs.hideRestricted)
                 if prefs.ignoredPaths.isEmpty {

@@ -43,8 +43,9 @@ final class WindowModel {
     var root: FileNode? { session?.root }
     var treeVersion: Int { session?.treeVersion ?? 0 }
     var isScanning: Bool { session?.isScanning == true }
-    /// During a live disk scan, the bytes in use on the disk (the treemap's full size).
-    var scanEstimate: Int64? { isScanning ? session?.estimate : nil }
+    /// During a live disk scan, the bytes in use on the disk (the treemap's full size), unless
+    /// the "Still scanning" block is hidden.
+    var scanEstimate: Int64? { isScanning && !prefs.hideUnscanned ? session?.estimate : nil }
 
     var title: String {
         switch screen {

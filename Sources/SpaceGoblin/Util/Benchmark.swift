@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Command-line scan for testing the scanner and layout without the UI.
 enum Benchmark {
@@ -37,9 +38,25 @@ enum Benchmark {
 
 /// `SpaceGoblin --snapshot <folder> <out.png> [--scanning]`: renders the treemap of a folder to a
 /// PNG offscreen (as it looks mid-scan with `--scanning`), for checking visuals without the UI.
+/// `--snapshot-strip <folder> <out.png> <width>` renders the live-scan progress strip instead.
 /// Writes only the PNG you name; never touches the scanned folder.
 @MainActor
 enum Snapshot {
+    static func strip(path: String, out: String, width: CGFloat) -> Never {
+        guard let session = ScanSession(path: path) else { print("can't read \(path)"); exit(1) }
+        let view = ScanProgressBar(model: WindowModel(), session: session)
+            .frame(width: width)
+            .environment(\.colorScheme, .dark)
+            .background(Color(white: 0.16))
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { exit(1) }
+        do { try png.write(to: URL(fileURLWithPath: out)) } catch { print(error); exit(1) }
+        print("wrote \(out)")
+        exit(0)
+    }
+
     static func run(path: String, out: String, scanning: Bool) -> Never {
         let scanner = Scanner(path: path, filter: Preferences.shared.filter)
         let sem = DispatchSemaphore(value: 0)

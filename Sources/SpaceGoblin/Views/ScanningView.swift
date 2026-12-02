@@ -24,16 +24,33 @@ struct ScanProgressBar: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(-2)  // gives way first in a narrow window
                 .help(p.currentPath)
             Text("Clicking and zooming unlock when the scan finishes")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
+                .truncationMode(.tail)
+                .layoutPriority(-1)  // gives way after the path
+                .help("The map keeps shifting while it builds, so it’s look-only until the scan finishes. Hovering works.")
+            if session.estimate != nil {
+                let hidden = Preferences.shared.hideUnscanned
+                Button {
+                    Preferences.shared.hideUnscanned.toggle()
+                } label: {
+                    Label(hidden ? "Show Unscanned" : "Hide Unscanned", systemImage: hidden ? "eye" : "eye.slash")
+                }
+                .controlSize(.small)
                 .fixedSize()
+                .help(hidden ? "Show the space not read yet as a “Still scanning” block"
+                             : "Leave out the space not read yet, so what’s been scanned fills the map")
+            }
             Button("Show Progress") { Preferences.shared.scanDisplay = .progress }
                 .controlSize(.small)
+                .fixedSize()
                 .help("Switch to the progress screen while scanning")
             Button("Cancel Scan", role: .cancel) { model.cancelScan() }
                 .controlSize(.small)
+                .fixedSize()
                 .help("Stop scanning and discard these results")
         }
         .font(.callout)

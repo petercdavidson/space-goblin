@@ -86,7 +86,9 @@ the app from Dropbox don't need the certificate.
     every ¾ s with a quick crossfade. It shifts as the scan goes and ends up as the final map.
     Folders sit to the upper left; free space and, on disk scans, a dotted **Still scanning**
     block sit in the lower right. It's grayed out and look-only until the scan finishes: hover
-    works, but clicking and zooming wait so nothing moves out from under you.
+    works, but clicking and zooming wait so nothing moves out from under you. **Hide Unscanned**
+    on the progress strip (or Ignore → Still Scanning Space) leaves the Still scanning block out,
+    so what's been read fills the map.
   - **Progress**: a progress bar with files, folders, size, elapsed time and the current path.
   Switch mid-scan with **Show Progress** / **Show Live Map**.
 - A progress strip under the live map shows files, size, elapsed time, % (for disks), and the
@@ -114,4 +116,5 @@ BIN="$(swift build -c release --show-bin-path)/SpaceGoblin"
 SG_TRACE=1 "$BIN" --selftest /Applications     # …and prints the cost of each live-scan refresh
 open "build/Space Goblin.app" --args --scan ~/Downloads --focus ~/Downloads/Old
 "$BIN" --snapshot /Applications/Utilities out.png --scanning   # render the map to a PNG
+"$BIN" --snapshot-strip / strip.png 860                        # render the progress strip
 ```

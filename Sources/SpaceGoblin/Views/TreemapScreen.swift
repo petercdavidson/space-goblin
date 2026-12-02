@@ -207,6 +207,7 @@ struct IgnoreMenu: View {
             Section("Ignore") {
                 Toggle("Free Space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & System Space", isOn: $prefs.hideUnaccounted)
+                Toggle("Still Scanning Space", isOn: $prefs.hideUnscanned)
                 Toggle("Hidden Files", isOn: $prefs.hideHidden)
                 Toggle("Restricted Files", isOn: $prefs.hideRestricted)
             }
@@ -230,7 +231,7 @@ struct IgnoreMenu: View {
     }
 
     private var activeCount: Int {
-        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideUnaccounted ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + prefs.ignoredPaths.count
+        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideUnaccounted ? 1 : 0) + (prefs.hideUnscanned ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + prefs.ignoredPaths.count
     }
 }
 
