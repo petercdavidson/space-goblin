@@ -11,10 +11,14 @@ Only the Xcode **Command Line Tools** are needed (full Xcode works too). To work
 `Package.swift` (`xed .`); `build.sh` is still what assembles the `.app` bundle.
 
 ```bash
-./build.sh              # builds "build/Space Goblin.app"
-./build.sh --install    # …and copies it to /Applications
-open "build/Space Goblin.app"
+./build.sh              # builds the app and copies it to the Dropbox folder below
+./build.sh --install    # …and also copies it to /Applications
+OUTPUT_DIR= ./build.sh  # only build into ./build
 ```
+
+Each build is assembled in `build/` and then copied to
+`~/Library/CloudStorage/Dropbox-Personal/My Scripts and Utilities/Space Goblin.app`, so it syncs to
+other Macs. Set `OUTPUT_DIR=/some/folder` to copy it somewhere else instead.
 
 For the most complete results, give the app **Full Disk Access** (System Settings → Privacy &
 Security → Full Disk Access). The Home screen shows a banner when it's off, and the status bar

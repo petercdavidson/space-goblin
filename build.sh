@@ -1,5 +1,7 @@
 #!/bin/bash
-# Builds "Space Goblin.app" into ./build using only the Xcode Command Line Tools.
+# Builds "Space Goblin.app" using only the Xcode Command Line Tools.
+# The app is assembled in ./build, then copied to $OUTPUT_DIR (a Dropbox folder by default,
+# so it syncs to other Macs). Override with: OUTPUT_DIR=/some/folder ./build.sh
 #   ./build.sh            release build
 #   ./build.sh --install  also copy the app to /Applications
 set -euo pipefail
@@ -7,6 +9,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="Space Goblin"
 APP="build/$APP_NAME.app"
+OUTPUT_DIR="${OUTPUT_DIR-$HOME/Library/CloudStorage/Dropbox-Personal/My Scripts and Utilities}"
 
 echo "▸ Compiling (release)…"
 swift build -c release
@@ -37,11 +40,26 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 echo "▸ Signing (ad hoc)…"
 codesign --force --sign - --timestamp=none "$APP" >/dev/null
 
+if [ -n "$OUTPUT_DIR" ]; then
+    if [ -d "$OUTPUT_DIR" ]; then
+        echo "▸ Copying to $OUTPUT_DIR…"
+        # Copy beside the old app first, then swap, so Dropbox never syncs a half-written app.
+        STAGE="$OUTPUT_DIR/.$APP_NAME.app.new"
+        rm -rf "$STAGE"
+        ditto "$APP" "$STAGE"
+        rm -rf "$OUTPUT_DIR/$APP_NAME.app"
+        mv "$STAGE" "$OUTPUT_DIR/$APP_NAME.app"
+        echo "✓ Built $OUTPUT_DIR/$APP_NAME.app"
+    else
+        echo "⚠ $OUTPUT_DIR not found; the app is only in $APP" >&2
+    fi
+fi
+
 if [ "${1:-}" = "--install" ]; then
     echo "▸ Installing to /Applications…"
     rm -rf "/Applications/$APP_NAME.app"
     cp -R "$APP" /Applications/
     echo "✓ Installed /Applications/$APP_NAME.app"
-else
+elif [ -z "$OUTPUT_DIR" ]; then
     echo "✓ Built $APP"
 fi
