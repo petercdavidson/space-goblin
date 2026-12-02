@@ -19,6 +19,10 @@ enum Benchmark {
         print("files:       \(r.fileCount)")
         print("dirs:        \(r.dirCount)")
         print("unreadable:  \(r.unreadableCount)")
+        for reason in UnreadableFolder.Reason.allCases {
+            let list = r.unreadable.filter { $0.reason == reason }
+            if let first = list.first { print("  \(reason): \(list.count)  e.g. \(first.path)") }
+        }
         print("size:        \(r.root.size) bytes (\(ByteCountFormatter.string(fromByteCount: r.root.size, countStyle: .file)))")
         print(String(format: "time:        %.2fs", r.duration))
         let t0 = Date()

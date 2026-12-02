@@ -8,6 +8,8 @@ struct TreemapItem {
         /// Many items too small to draw individually, lumped together.
         case aggregate
         case freeSpace
+        /// Space in use that the scan couldn't see (see `FileNode.Kind.unaccounted`).
+        case unaccounted
         /// During a live disk scan, the space not read yet. `node` is the root, `aggregateSize` the space.
         case unscanned
     }
@@ -59,7 +61,7 @@ enum TreemapLayout {
         var free: [FileNode] = []
         var total: Int64 = 0
         for c in node.children where !c.flags.contains(.excluded) && c.displaySize > 0 {
-            if c.kind == .freeSpace {
+            if c.isPseudo {
                 free.append(c)
             } else {
                 kids.append(c)
@@ -90,7 +92,7 @@ enum TreemapLayout {
         }
         if aggCount <= 1 { shown = kids; aggCount = 0; aggSize = 0 }
 
-        // Order: folders and files, small items, still scanning, free space.
+        // Order: folders and files, small items, still scanning, unaccounted and free space.
         var values = shown.map { Double($0.displaySize) }
         let aggIndex = aggCount > 0 ? values.count : -1
         if aggCount > 0 { values.append(Double(aggSize)) }
@@ -122,7 +124,9 @@ enum TreemapLayout {
                 continue
             }
             if i >= freeStart {
-                var item = TreemapItem(kind: .freeSpace, node: free[i - freeStart], rect: r, depth: depth, colorIndex: ci, category: .other)
+                let p = free[i - freeStart]
+                var item = TreemapItem(kind: p.kind == .freeSpace ? .freeSpace : .unaccounted, node: p, rect: r,
+                                       depth: depth, colorIndex: ci, category: .other)
                 item.parent = parent
                 items.append(item)
                 continue
@@ -130,7 +134,7 @@ enum TreemapLayout {
 
             let child = shown[i]
             switch child.kind {
-            case .freeSpace:
+            case .freeSpace, .unaccounted:
                 break  // handled above
             case .file:
                 var item = TreemapItem(kind: .file, node: child, rect: r, depth: depth, colorIndex: ci,

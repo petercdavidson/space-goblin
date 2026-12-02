@@ -44,7 +44,12 @@ counts folders macOS refused to let it read.
 - Nested folders with name and size headers. Files are drawn as page icons with a folded
   corner and show their name and size.
 - Items too small to draw are combined into an "N items" grid tile.
-- On a whole-disk scan, **Free Space** appears as a striped block in the lower right.
+- On a whole-disk scan, **Free Space** appears as a striped block in the lower right, next to a
+  cross-hatched **Unreadable & System** block: space in use that the scan couldn't see
+  (unreadable folders, swap, local snapshots, other system volumes), so the map adds up to the disk.
+- **"N folders couldn't be read"** in the status bar opens a list of those folders, grouped by
+  cause (macOS privacy protection, permissions such as system folders or other users' homes,
+  removed during the scan).
 - **Hover** shows a card with icon, name, size, % of the current view, file count, modified
   date, full path, and hidden/restricted badges.
 - **Breadcrumbs** in the toolbar (click any level; long paths collapse into a menu), plus Home

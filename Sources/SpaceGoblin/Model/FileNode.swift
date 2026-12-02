@@ -7,6 +7,9 @@ final class FileNode: @unchecked Sendable {
         case file
         case directory
         case freeSpace
+        /// After a disk scan: space in use that the scan couldn't see (unreadable folders, swap,
+        /// local snapshots, other system volumes).
+        case unaccounted
     }
 
     struct Flags: OptionSet, Sendable {
@@ -77,10 +80,19 @@ final class FileNode: @unchecked Sendable {
         return n
     }
 
-    /// Free space, which isn't a real file.
-    var isPseudo: Bool { kind == .freeSpace }
+    /// Free space or unaccounted space, which aren't real files.
+    var isPseudo: Bool { kind == .freeSpace || kind == .unaccounted }
 
-    /// Display size not counting a free-space pseudo node.
+    /// Sort rank: real items, then unaccounted space, then free space (last, in the lower right).
+    var sortRank: Int {
+        switch kind {
+        case .file, .directory: 0
+        case .unaccounted: 1
+        case .freeSpace: 2
+        }
+    }
+
+    /// Display size not counting pseudo nodes (free / unaccounted space).
     var usedDisplaySize: Int64 {
         var s = displaySize
         if isRoot {
@@ -143,6 +155,7 @@ struct FilterOptions: Equatable, Sendable {
     var hideHidden = false
     var hideRestricted = false
     var hideFreeSpace = false
+    var hideUnaccounted = false
     var ignoredPaths: Set<String> = []
 }
 
@@ -167,6 +180,7 @@ extension FileNode {
             if !ignored.isEmpty && ignored.contains(ObjectIdentifier(self)) { excluded = true }
             switch kind {
             case .freeSpace: if o.hideFreeSpace { excluded = true }
+            case .unaccounted: if o.hideUnaccounted { excluded = true }
             case .file: if o.hideRestricted && flags.contains(.restricted) { excluded = true }
             case .directory: break
             }
@@ -200,9 +214,9 @@ extension FileNode {
         }
         size = total
         fileCount = count
-        // Largest first, free space last (so it lands in the treemap's lower-right corner).
+        // Largest first, then unaccounted and free space (so they land in the lower-right corner).
         if !hidden && children.count > 1 {
-            children.sort { a, b in a.isPseudo != b.isPseudo ? b.isPseudo : a.displaySize > b.displaySize }
+            children.sort { a, b in a.sortRank != b.sortRank ? a.sortRank < b.sortRank : a.displaySize > b.displaySize }
         }
         displaySize = hidden ? 0 : shown
     }

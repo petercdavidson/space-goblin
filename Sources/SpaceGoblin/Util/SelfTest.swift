@@ -17,7 +17,7 @@ enum SelfTest {
             let c = n.children.reduce(0) { $0 + $1.fileCount }
             // Largest first, free space last.
             let sorted = zip(n.children, n.children.dropFirst()).allSatisfy {
-                $0.isPseudo == $1.isPseudo ? $0.displaySize >= $1.displaySize : $1.isPseudo
+                $0.sortRank == $1.sortRank ? $0.displaySize >= $1.displaySize : $0.sortRank < $1.sortRank
             }
             return s == n.size && c == n.fileCount && sorted && n.pendingSubdirs == 0
                 && n.children.allSatisfy { $0.parent === n && consistent($0) }
@@ -69,6 +69,17 @@ enum SelfTest {
             m.open(path: path)
             guard let root = m.root, m.result != nil else { print("rescan failed"); exit(1) }
             check(consistent(root), "background scan finished consistent")
+
+            // Cancelling a running scan goes Home, even when other results are loaded.
+            let other = ScanStore.normalize(path) == "/Applications" ? "/System/Library" : "/Applications"
+            m.open(path: other)
+            check(m.isScanning, "second scan running")
+            await wait(0.3)
+            m.cancelScan()
+            await wait(1.0)
+            check(m.screen == .home && m.session == nil, "cancel returns Home (screen: \(m.screen), session: \(m.session?.path ?? "none"))")
+            check(ScanStore.shared.session(for: other) == nil, "cancelled scan discarded")
+            m.open(path: path)
 
             let dirs = root.children.filter(\.isDirectory)
             if let d = dirs.first {

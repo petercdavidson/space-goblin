@@ -8,6 +8,31 @@ struct ScanProgress: Sendable {
     var currentPath = ""
 }
 
+/// A folder the scanner wasn't allowed to open (or that vanished), and why.
+struct UnreadableFolder: Sendable, Hashable {
+    enum Reason: Int, CaseIterable, Sendable {
+        /// EPERM: macOS privacy protection (TCC); Full Disk Access unlocks these.
+        case privacy
+        /// EACCES: file permissions, e.g. folders only root may read.
+        case permissions
+        /// ENOENT / ENOTDIR: removed or replaced between listing and reading.
+        case vanished
+        case other
+
+        init(errno e: Int32) {
+            switch e {
+            case EPERM: self = .privacy
+            case EACCES: self = .permissions
+            case ENOENT, ENOTDIR: self = .vanished
+            default: self = .other
+            }
+        }
+    }
+
+    let path: String
+    let reason: Reason
+}
+
 struct ScanResult: @unchecked Sendable {
     let root: FileNode
     let rootPath: String
@@ -15,6 +40,8 @@ struct ScanResult: @unchecked Sendable {
     let fileCount: Int
     let dirCount: Int
     let unreadableCount: Int
+    /// The folders behind `unreadableCount` (at most `Scanner.maxUnreadableListed`).
+    let unreadable: [UnreadableFolder]
     let duration: TimeInterval
     let date: Date
     let appliedFilter: FilterOptions
@@ -49,6 +76,8 @@ final class Scanner: @unchecked Sendable {
     private var active = 0
     private var progress = ScanProgress()
     private var unreadable = 0
+    private var unreadableList: [UnreadableFolder] = []
+    static let maxUnreadableListed = 5000
     private var cancelled = false
     private var reads: [DirectoryRead] = []
     private let skipPaths: Set<String>
@@ -59,8 +88,7 @@ final class Scanner: @unchecked Sendable {
     private var seenInodes = Set<Inode>()
 
     init(path: String, filter: FilterOptions, live: Bool = false) {
-        var p = (path as NSString).standardizingPath
-        if p.isEmpty { p = "/" }
+        let p = Scanner.canonicalPath(path)
         rootPath = p
         self.filter = filter
         self.live = live
@@ -185,7 +213,7 @@ final class Scanner: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return ScanResult(root: root, rootPath: rootPath, isVolume: isVolume,
                           fileCount: progress.files, dirCount: progress.dirs,
-                          unreadableCount: unreadable, duration: Date().timeIntervalSince(start),
+                          unreadableCount: unreadable, unreadable: unreadableList, duration: Date().timeIntervalSince(start),
                           date: Date(), appliedFilter: filter)
     }
 
@@ -204,7 +232,8 @@ final class Scanner: @unchecked Sendable {
             lock.unlock()
 
             var subdirs: [(FileNode, String)] = []
-            let (children, files, bytes, ok) = readDirectory(path: path, parent: node, subdirs: &subdirs)
+            let (children, files, bytes, err) = readDirectory(path: path, parent: node, subdirs: &subdirs)
+            let ok = err == 0
             if !live {
                 node.children = children
                 if !ok { node.flags.insert([.unreadable, .restricted]) }
@@ -218,16 +247,22 @@ final class Scanner: @unchecked Sendable {
             progress.files += files
             progress.dirs += 1
             progress.bytes += bytes
-            if !ok { unreadable += 1 }
+            if !ok {
+                unreadable += 1
+                if unreadableList.count < Scanner.maxUnreadableListed {
+                    unreadableList.append(UnreadableFolder(path: path, reason: .init(errno: err)))
+                }
+            }
             if !subdirs.isEmpty || active == 0 { lock.broadcast() }
             lock.unlock()
         }
     }
 
-    /// Reads one directory. Must not modify `parent`: in live mode the main thread may be reading it.
+    /// Reads one directory; the last value is 0, or the errno if it couldn't be opened.
+    /// Must not modify `parent`: in live mode the main thread may be reading it.
     private func readDirectory(path: String, parent node: FileNode,
-                               subdirs: inout [(FileNode, String)]) -> ([FileNode], Int, Int64, Bool) {
-        guard let dir = opendir(path) else { return ([], 0, 0, false) }
+                               subdirs: inout [(FileNode, String)]) -> ([FileNode], Int, Int64, Int32) {
+        guard let dir = opendir(path) else { return ([], 0, 0, errno) }
         defer { closedir(dir) }
         let fd = dirfd(dir)
         let prefix = path == "/" ? "/" : path + "/"
@@ -283,7 +318,7 @@ final class Scanner: @unchecked Sendable {
             }
             // Symlinks, sockets, devices etc. are ignored.
         }
-        return (children, files, bytes, true)
+        return (children, files, bytes, 0)
     }
 
     // MARK: - Helpers
@@ -295,6 +330,19 @@ final class Scanner: @unchecked Sendable {
         "docc", "fcpbundle", "aplibrary", "qlgenerator", "mdimporter", "saver", "wdgt", "lpdf",
         "pages", "numbers", "key", "theater", "xcassets", "scnassets", "dSYM", "dsym", "vst", "vst3", "component",
     ]
+
+    /// The real path with symlinks resolved. Unlike NSString's `standardizingPath` and
+    /// `resolvingSymlinksInPath`, this keeps `/private` (so `/private/var` doesn't become the
+    /// `/var` symlink).
+    static func canonicalPath(_ path: String) -> String {
+        let expanded = (path as NSString).expandingTildeInPath
+        if let r = realpath(expanded, nil) {
+            defer { free(r) }
+            return String(cString: r)
+        }
+        let p = (expanded as NSString).standardizingPath
+        return p.isEmpty ? "/" : p
+    }
 
     static func isPackage(_ name: String) -> Bool {
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }

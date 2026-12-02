@@ -142,15 +142,32 @@ final class ScanSession: Identifiable {
         }
         refresh()  // the workers are done, so this takes everything that's left
         root.flags.remove(.scanning)  // only matters for an empty folder
+        root.applyFilters(prefs.filter, onlyDirty: true)  // bring root.size up to date
+        if isVolume { addUnaccountedSpace() }
         root.markDirty()
         progress = scanner.snapshot
         result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
                             fileCount: r.fileCount, dirCount: r.dirCount, unreadableCount: r.unreadableCount,
+                            unreadable: r.unreadable,
                             duration: r.duration, date: r.date, appliedFilter: appliedFilter)
         state = .done
         applyCurrentFilters()
         RecentsStore.shared.record(path: path, size: root.size, fileCount: root.fileCount, date: r.date)
         onFinish?(self)
+    }
+
+    /// After a disk scan: what the disk says is in use, minus what the scan counted, as an
+    /// "Unreadable & system" block so the map adds up to the disk. Skipped when it's negligible
+    /// (or negative, e.g. when cloned files were counted more than once).
+    private func addUnaccountedSpace() {
+        guard let v = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]),
+              let total = v.volumeTotalCapacity else { return }
+        let used = Int64(total) - VolumeInfo.freeSpace(v)
+        let missing = used - root.size
+        guard missing > max(100_000_000, used / 1000) else { return }
+        let n = FileNode(name: "Unreadable & System", kind: .unaccounted, size: missing)
+        n.parent = root
+        root.children.append(n)
     }
 
     /// Brings sizes and filtering up to date with the current ignore settings: a full pass if the
@@ -171,10 +188,7 @@ final class ScanStore {
 
     private init() {}
 
-    static func normalize(_ path: String) -> String {
-        let p = (((path as NSString).resolvingSymlinksInPath) as NSString).standardizingPath
-        return p.isEmpty ? "/" : p
-    }
+    static func normalize(_ path: String) -> String { Scanner.canonicalPath(path) }
 
     func session(for path: String) -> ScanSession? {
         let p = Self.normalize(path)

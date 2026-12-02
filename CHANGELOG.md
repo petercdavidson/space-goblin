@@ -7,6 +7,22 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.6.0 (build 9) — 2026-12-02
+
+- **See which folders couldn't be read.** Clicking the orange "N folders couldn't be read" warning
+  now lists them, grouped by cause: protected by macOS privacy (Full Disk Access fixes these),
+  restricted by permissions (system folders and other users' home folders; normal, and Full Disk
+  Access doesn't change it), removed during the scan (harmless), and other errors. Each has Show in Finder; the privacy group links to the
+  Full Disk Access settings.
+- **Unreadable & System block.** After a whole-disk scan, space the disk reports as in use but the
+  scan couldn't see (unreadable folders, swap, local snapshots, other system volumes) is shown as
+  a cross-hatched block next to Free Space in the lower right, so the map adds up to the disk.
+  Hide it from the Ignore menu or Settings.
+- The map now switches to full color the instant the scan is complete (no fade).
+- **Fix:** scanning `/private/var`, `/private/tmp` or `/private/etc` directly gave an empty result,
+  because the path was shortened to its `/var`-style symlink. Paths are now resolved with `realpath`.
+- `--bench` lists unreadable folders by cause; the self-test checks that cancelling returns Home.
+
 ## 2.5.0 (build 8) — 2026-12-02
 
 - **Grayed out while scanning.** The live map is drawn desaturated and slightly dimmed until the

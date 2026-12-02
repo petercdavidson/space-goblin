@@ -206,6 +206,7 @@ struct IgnoreMenu: View {
         Menu {
             Section("Ignore") {
                 Toggle("Free Space", isOn: $prefs.hideFreeSpace)
+                Toggle("Unreadable & System Space", isOn: $prefs.hideUnaccounted)
                 Toggle("Hidden Files", isOn: $prefs.hideHidden)
                 Toggle("Restricted Files", isOn: $prefs.hideRestricted)
             }
@@ -229,7 +230,7 @@ struct IgnoreMenu: View {
     }
 
     private var activeCount: Int {
-        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + prefs.ignoredPaths.count
+        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideUnaccounted ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + prefs.ignoredPaths.count
     }
 }
 
@@ -300,7 +301,15 @@ struct HoverCard: View {
                         Text(Fmt.date(item.node.modifiedDate))
                     }
                 }
-                if item.kind != .freeSpace && item.kind != .unscanned {
+                if item.kind == .unaccounted {
+                    GridRow(alignment: .top) {
+                        label("Includes")
+                        Text("Folders that couldn’t be read, plus system space no folder shows: swap, local Time Machine snapshots and other system volumes.")
+                            .frame(width: 230, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if item.kind == .directory || item.kind == .file || item.kind == .aggregate {
                     GridRow(alignment: .top) {
                         label("Full Path")
                         Text(item.node.path)
@@ -354,6 +363,8 @@ struct HoverCard: View {
             Image(systemName: "internaldrive").font(.system(size: 24)).foregroundStyle(.secondary)
         case .unscanned:
             Image(systemName: "hourglass").font(.system(size: 22)).foregroundStyle(.secondary)
+        case .unaccounted:
+            Image(systemName: "lock.fill").font(.system(size: 22)).foregroundStyle(.secondary)
         case .aggregate:
             Image(systemName: "square.grid.3x3.fill").font(.system(size: 22)).foregroundStyle(Palette.base(item.colorIndex).color)
         default:
@@ -366,6 +377,7 @@ struct HoverCard: View {
         case .aggregate: "\(Fmt.count(item.aggregateCount)) smaller items"
         case .freeSpace: "Free Space"
         case .unscanned: "Still scanning"
+        case .unaccounted: "Unreadable & System"
         default: item.node.displayName
         }
     }
@@ -385,9 +397,112 @@ struct HoverCard: View {
         case .aggregate: "in \(item.node.displayName)"
         case .freeSpace: "Available on \(item.node.root.displayName)"
         case .unscanned: inProgress.isEmpty ? "Space in use that hasn’t been read yet" : "Reading " + inProgress
+        case .unaccounted: "In use on \(item.node.root.displayName), but not visible to the scan"
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
         case .file:
             Preferences.shared.colorMode == .fileType ? item.category.title : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")
+        }
+    }
+}
+
+// MARK: - Unreadable folders
+
+/// The orange "N folders couldn't be read" warning, with a popover listing them by cause.
+struct UnreadableButton: View {
+    let result: ScanResult
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Label("\(Fmt.count(result.unreadableCount)) folders couldn’t be read", systemImage: "exclamationmark.triangle.fill")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.orange)
+        .help("Show which folders couldn’t be read, and why")
+        .popover(isPresented: $showing, arrowEdge: .top) { UnreadableList(result: result) }
+    }
+}
+
+struct UnreadableList: View {
+    let result: ScanResult
+
+    private var groups: [(UnreadableFolder.Reason, [String])] {
+        let byReason = Dictionary(grouping: result.unreadable, by: \.reason)
+        return UnreadableFolder.Reason.allCases.compactMap { reason in
+            guard let list = byReason[reason], !list.isEmpty else { return nil }
+            return (reason, list.map(\.path).sorted())
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(Fmt.count(result.unreadableCount)) folders couldn’t be read").font(.headline)
+            Text("Their contents aren’t counted, so totals can come out lower than the space actually in use.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List {
+                ForEach(groups, id: \.0) { reason, paths in
+                    Section {
+                        ForEach(paths, id: \.self) { path in
+                            HStack(spacing: 6) {
+                                Image(nsImage: Icons.icon(forPath: path)).resizable().frame(width: 14, height: 14)
+                                Text(Fmt.abbreviate(path)).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                Button {
+                                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                                } label: { Image(systemName: "magnifyingglass") }
+                                .buttonStyle(.borderless)
+                                .help("Show in Finder")
+                                .disabled(reason == .vanished)
+                            }
+                            .font(.callout)
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(title(reason)) (\(Fmt.count(paths.count)))").font(.subheadline.weight(.semibold))
+                            Text(explanation(reason))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if reason == .privacy {
+                                Button("Open Full Disk Access Settings…") { Permissions.openFullDiskAccessSettings() }
+                                    .controlSize(.small)
+                                    .padding(.top, 2)
+                            }
+                        }
+                        .textCase(nil)
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .frame(minHeight: 220, maxHeight: 420)
+            if result.unreadable.count < result.unreadableCount {
+                Text("Showing the first \(Fmt.count(result.unreadable.count)).").font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(16)
+        .frame(width: 520)
+    }
+
+    private func title(_ r: UnreadableFolder.Reason) -> String {
+        switch r {
+        case .privacy: "Protected by macOS privacy"
+        case .permissions: "Restricted by permissions"
+        case .vanished: "Removed during the scan"
+        case .other: "Other errors"
+        }
+    }
+
+    private func explanation(_ r: UnreadableFolder.Reason) -> String {
+        switch r {
+        case .privacy:
+            "macOS blocks apps from these (Mail, Messages, Safari, other apps’ data) unless they have Full Disk Access."
+        case .permissions:
+            "Owned by the system or by another user on this Mac, and not readable by your account. That’s normal, and Full Disk Access doesn’t change it."
+        case .vanished:
+            "Usually temporary or cache folders that were deleted between being listed and being read. Harmless."
+        case .other:
+            "These couldn’t be opened for another reason, such as a disk or network error."
         }
     }
 }
@@ -408,14 +523,7 @@ struct StatusBar: View {
                 Text("Scanned \(Fmt.shortDate(r.date)) in \(Fmt.duration(r.duration))")
                     .foregroundStyle(.tertiary)
                 if r.unreadableCount > 0 {
-                    Button {
-                        Permissions.openFullDiskAccessSettings()
-                    } label: {
-                        Label("\(Fmt.count(r.unreadableCount)) folders couldn’t be read", systemImage: "exclamationmark.triangle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.orange)
-                    .help("macOS blocked access to some folders. Click to open Full Disk Access settings.")
+                    UnreadableButton(result: r)
                 }
             }
             Spacer()

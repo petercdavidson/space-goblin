@@ -242,7 +242,7 @@ final class WindowModel {
         new.flags = old.flags.subtracting(.excluded).union(new.flags.intersection([.unreadable]))
         new.parent = parent
         // A free-space node is only ever attached to volume roots, never here.
-        new.children.removeAll { $0.kind == .freeSpace }
+        new.children.removeAll { $0.isPseudo }
         if let i = parent.children.firstIndex(where: { $0 === old }) {
             parent.children[i] = new
         }
@@ -281,7 +281,7 @@ final class WindowModel {
             case .directory:
                 let cat = inherited ?? ((n.flags.contains(.package) && n.fileExtension == "app") ? .application : nil)
                 for c in n.children { walk(c, cat) }
-            case .freeSpace: break
+            case .freeSpace, .unaccounted: break
             }
         }
         walk(focus, nil)

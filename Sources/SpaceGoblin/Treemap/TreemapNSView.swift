@@ -47,17 +47,6 @@ final class TreemapNSView: NSView {
     /// the context menu are off because the layout keeps moving. Hover still works.
     private(set) var isScanning = false
     private var scanEstimate: Int64?
-    /// When the scan finished, for fading the "still scanning" gray-out back to full color.
-    private var unmuteStart: CFTimeInterval?
-    private static let unmuteDuration: CFTimeInterval = 0.8
-
-    /// How grayed-out the map is: 1 while scanning, easing to 0 after it finishes.
-    private var muteAmount: CGFloat {
-        if isScanning { return 1 }
-        guard let start = unmuteStart else { return 0 }
-        let t = (CACurrentMediaTime() - start) / Self.unmuteDuration
-        return t >= 1 ? 0 : CGFloat(1 - t * t)
-    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -80,12 +69,6 @@ final class TreemapNSView: NSView {
         self.scanEstimate = scanEstimate
         let wasScanning = isScanning
         isScanning = scanning
-        if wasScanning && !scanning && animate {
-            unmuteStart = CACurrentMediaTime()
-            startDisplayLink()
-        } else if scanning {
-            unmuteStart = nil
-        }
         if wasScanning != scanning { needsDisplay = true }
         let rootChanged = newRoot !== root
         if rootChanged {
@@ -103,8 +86,8 @@ final class TreemapNSView: NSView {
             version = newVersion
             colorMode = newMode
             rebuild()
-            // Live-scan refreshes (and the final one) blend in rather than jump.
-            if animate, scanning || wasScanning, !isZooming, let oldImage, let newImage = image {
+            // Live-scan refreshes blend in rather than jump; the finished map appears at once.
+            if animate, scanning, !isZooming, let oldImage, let newImage = image {
                 startCrossfade(from: oldImage, to: newImage)
             }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
@@ -179,14 +162,14 @@ final class TreemapNSView: NSView {
         }
         // While a scan is still running, the map is drawn desaturated and a little dimmer, so
         // it reads as provisional. Hover highlights below stay at full strength.
-        let mute = muteAmount
-        if mute > 0 {
+        // It snaps to full color the moment the scan is complete.
+        if isScanning {
             ctx.saveGState()
             ctx.setBlendMode(.saturation)
-            ctx.setFillColor(CGColor(gray: 0.5, alpha: 0.65 * mute))
+            ctx.setFillColor(CGColor(gray: 0.5, alpha: 0.65))
             ctx.fill(bounds)
             ctx.setBlendMode(.normal)
-            ctx.setFillColor(Palette.background.cg(0.22 * mute))
+            ctx.setFillColor(Palette.background.cg(0.22))
             ctx.fill(bounds)
             ctx.restoreGState()
         }
@@ -270,9 +253,8 @@ final class TreemapNSView: NSView {
     @objc private func tick(_ link: CADisplayLink) {
         let now = CACurrentMediaTime()
         if let t = transition, now - t.start >= t.duration { transition = nil }
-        if let u = unmuteStart, now - u >= Self.unmuteDuration { unmuteStart = nil }
         needsDisplay = true
-        if transition == nil && unmuteStart == nil {
+        if transition == nil {
             link.invalidate()
             displayLink = nil
         }
@@ -373,7 +355,7 @@ final class TreemapNSView: NSView {
             case .file:
                 onSelect?(item.node)
                 toggleQuickLook()
-            case .freeSpace, .unscanned: break
+            case .freeSpace, .unscanned, .unaccounted: break
             }
             return
         }
@@ -408,7 +390,7 @@ final class TreemapNSView: NSView {
         switch item.kind {
         case .file, .directory: item.node
         case .aggregate: item.node === root ? nil : item.node
-        case .freeSpace, .unscanned: nil
+        case .freeSpace, .unscanned, .unaccounted: nil
         }
     }
 
@@ -430,7 +412,7 @@ final class TreemapNSView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         guard let idx = itemIndex(at: p) else { return nil }
         let item = items[idx]
-        guard item.kind != .freeSpace && item.kind != .unscanned else { return nil }
+        guard item.kind == .file || item.kind == .directory || item.kind == .aggregate else { return nil }
         let node = item.node
         onSelect?(node)
 

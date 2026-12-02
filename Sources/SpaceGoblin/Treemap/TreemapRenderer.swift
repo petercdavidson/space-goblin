@@ -212,6 +212,37 @@ enum TreemapRenderer {
                 (Fmt.size(item.node.displaySize) as NSString).draw(in: CGRect(x: r.minX + 4, y: y + 14, width: r.width - 8, height: 14), withAttributes: t.size)
             }
 
+        case .unaccounted:
+            // Space in use that the scan couldn't see: dark, cross-hatched.
+            let path = roundedPath(r, radius: 5)
+            ctx.addPath(path)
+            ctx.setFillColor(Palette.unaccounted.cg())
+            ctx.fillPath()
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            let hatch = CGMutablePath()
+            var s = r.minX - r.height
+            while s < r.maxX {
+                hatch.move(to: CGPoint(x: s, y: r.maxY)); hatch.addLine(to: CGPoint(x: s + r.height, y: r.minY))
+                hatch.move(to: CGPoint(x: s, y: r.minY)); hatch.addLine(to: CGPoint(x: s + r.height, y: r.maxY))
+                s += 12
+            }
+            ctx.addPath(hatch)
+            ctx.setStrokeColor(RGB.white.cg(0.06))
+            ctx.setLineWidth(1)
+            ctx.strokePath()
+            ctx.restoreGState()
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: 4.5))
+            ctx.setStrokeColor(RGB.white.cg(0.14))
+            ctx.setLineWidth(1)
+            ctx.strokePath()
+            if r.width >= 90 && r.height >= 34 {
+                drawPill(lines: ["Unreadable & system", Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
+            } else if r.width >= 60 && r.height >= 18 {
+                drawPill(lines: [Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
+            }
+
         case .unscanned:
             let path = roundedPath(r, radius: 5)
             ctx.addPath(path)

@@ -42,6 +42,7 @@ final class Preferences {
     var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
     var hideRestricted: Bool { didSet { defaults.set(hideRestricted, forKey: "hideRestricted") } }
     var hideFreeSpace: Bool { didSet { defaults.set(hideFreeSpace, forKey: "hideFreeSpace") } }
+    var hideUnaccounted: Bool { didSet { defaults.set(hideUnaccounted, forKey: "hideUnaccounted") } }
     var ignoredPaths: [String] { didSet { defaults.set(ignoredPaths, forKey: "ignoredPaths") } }
 
     private init() {
@@ -57,12 +58,13 @@ final class Preferences {
         hideHidden = d.bool(forKey: "hideHidden")
         hideRestricted = d.bool(forKey: "hideRestricted")
         hideFreeSpace = d.bool(forKey: "hideFreeSpace")
+        hideUnaccounted = d.bool(forKey: "hideUnaccounted")
         ignoredPaths = d.stringArray(forKey: "ignoredPaths") ?? []
     }
 
     var filter: FilterOptions {
         FilterOptions(hideHidden: hideHidden, hideRestricted: hideRestricted,
-                      hideFreeSpace: hideFreeSpace, ignoredPaths: Set(ignoredPaths))
+                      hideFreeSpace: hideFreeSpace, hideUnaccounted: hideUnaccounted, ignoredPaths: Set(ignoredPaths))
     }
 
     func ignore(_ path: String) {
