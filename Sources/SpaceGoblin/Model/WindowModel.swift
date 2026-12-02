@@ -14,35 +14,39 @@ struct Toast: Equatable {
     let busy: Bool
 }
 
-/// State for one window: home screen, scanning, or the treemap of a finished scan.
+/// State for one window: the home screen, or the treemap of one scan session (live or finished).
+/// Sessions live in `ScanStore` and keep running / stay loaded when the window goes Home.
 @Observable @MainActor
 final class WindowModel {
-    enum Screen { case home, scanning, treemap }
+    enum Screen { case home, treemap }
 
     var screen: Screen = .home
-    var progress = ScanProgress()
-    var scanTarget: String?
-    var scanStart = Date()
-    var scanEstimate: Int64?
-    var result: ScanResult?
+    /// The session shown on the treemap screen (and offered again from Home).
+    private(set) var session: ScanSession?
     var focus: FileNode?
     var selection: FileNode?
     var hover: HoverState?
-    var treeVersion = 0
     var toast: Toast?
 
-    @ObservationIgnored private var scanner: Scanner?
-    @ObservationIgnored private var progressTimer: Timer?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored weak var treemapView: TreemapNSView?
-    @ObservationIgnored private var legendCache: (key: ObjectIdentifier, version: Int, value: [(FileCategory, Int64)])?
+    @ObservationIgnored private var legendCache: (key: ObjectIdentifier, version: Int, date: Date, value: [(FileCategory, Int64)])?
+    /// Where each session was zoomed to when this window last left it.
+    @ObservationIgnored private var lastFocus: [UUID: String] = [:]
+    /// A folder to zoom into once a running scan reaches it (after a rescan or `--focus`).
+    @ObservationIgnored private var pendingFocusPath: String?
 
     private var prefs: Preferences { .shared }
+    private var store: ScanStore { .shared }
+
+    var result: ScanResult? { session?.result }
+    var root: FileNode? { session?.root }
+    var treeVersion: Int { session?.treeVersion ?? 0 }
+    var isScanning: Bool { session?.isScanning == true }
 
     var title: String {
         switch screen {
         case .home: "Space Goblin"
-        case .scanning: "Scanning " + (scanTarget.map { FileManager.default.displayName(atPath: $0) } ?? "")
         case .treemap: focus?.displayName ?? "Space Goblin"
         }
     }
@@ -58,86 +62,78 @@ final class WindowModel {
         panel.message = "Choose a disk or folder to scan"
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in self?.startScan(path: url.path) }
+            Task { @MainActor in self?.open(path: url.path) }
         }
     }
 
-    func startScan(path rawPath: String, restoreFocusPath: String? = nil) {
-        scanner?.cancel()
-        let path = (rawPath as NSString).resolvingSymlinksInPath
-        let scanner = Scanner(path: path, filter: prefs.filter)
-        self.scanner = scanner
-        scanTarget = scanner.rootPath
-        scanStart = Date()
-        scanEstimate = scanner.estimatedTotal
-        progress = ScanProgress()
-        hover = nil
-        screen = .scanning
-
-        progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let s = self.scanner else { return }
-                self.progress = s.snapshot
-            }
+    /// Shows the scan of `path`: its kept results or running scan if there is one, otherwise a
+    /// new scan. With `fresh`, always starts a new scan, discarding any earlier results.
+    func open(path: String, restoreFocusPath: String? = nil, fresh: Bool = false) {
+        guard let (s, isNew) = store.open(path, fresh: fresh) else {
+            showAlert("Couldn’t scan “\(Fmt.abbreviate(path))”", "The folder may no longer exist or you may not have permission to read it.")
+            return
         }
-
-        Task { [weak self] in
-            let r = await scanner.scan()
-            guard let self, self.scanner === scanner else { return }
-            self.progressTimer?.invalidate()
-            self.progressTimer = nil
-            self.scanner = nil
-            if let r {
-                self.finishScan(r, restoreFocusPath: restoreFocusPath)
-            } else if !scanner.isCancelled {
-                self.screen = self.result == nil ? .home : .treemap
-                self.showAlert("Couldn’t scan “\(Fmt.abbreviate(path))”", "The folder may no longer exist or you may not have permission to read it.")
-            }
+        show(s, restoreFocusPath: restoreFocusPath)
+        if !isNew, let r = s.result {
+            showToast("Results from \(Fmt.relative(r.date)) · ⌘R to rescan", systemImage: "clock.arrow.circlepath")
         }
     }
 
-    func cancelScan() {
-        scanner?.cancel()
-        scanner = nil
-        progressTimer?.invalidate()
-        progressTimer = nil
-        screen = result == nil ? .home : .treemap
-    }
-
-    private func finishScan(_ r: ScanResult, restoreFocusPath: String?) {
-        if r.appliedFilter != prefs.filter { r.root.applyFilters(prefs.filter) }
-        result = r
-        focus = restoreFocusPath.flatMap { r.root.descendant(atPath: $0) } ?? r.root
+    func show(_ s: ScanSession, restoreFocusPath: String? = nil) {
+        rememberFocus()
+        session = s
+        s.applyCurrentFilters()  // the ignore settings may have changed while it was in the background
+        let target = restoreFocusPath ?? lastFocus[s.id]
+        focus = target.flatMap { s.root.descendant(atPath: $0) } ?? s.root
+        pendingFocusPath = (s.isScanning && focus === s.root) ? target : nil
         selection = nil
         hover = nil
-        treeVersion += 1
         screen = .treemap
-        RecentsStore.shared.record(path: r.rootPath, size: r.root.size, fileCount: r.root.fileCount, date: r.date)
     }
 
-    func openRecent(_ path: String) {
-        if let r = result, r.rootPath == path {
-            showTreemap()
-        } else {
-            startScan(path: path)
+    private func rememberFocus() {
+        if let s = session, let f = focus { lastFocus[s.id] = f.path }
+    }
+
+    /// Stops the running scan shown in this window and discards it.
+    func cancelScan() {
+        guard let s = session else { return }
+        close(s)
+    }
+
+    /// Forgets a session's results (stopping it if it's still scanning).
+    func close(_ s: ScanSession) {
+        store.close(s)
+        lastFocus[s.id] = nil
+        if session === s {
+            session = nil
+            focus = nil
+            selection = nil
+            hover = nil
+            screen = .home
         }
     }
 
-    func showTreemap() {
-        guard result != nil else { return }
-        screen = .treemap
+    /// Called on every tree refresh of the shown session.
+    func sessionDidRefresh() {
+        guard let s = session, let p = pendingFocusPath else { return }
+        if focus !== s.root || !s.isScanning {
+            pendingFocusPath = nil  // the user has moved on, or the folder no longer exists
+        } else if let n = s.root.descendant(atPath: p) {
+            focus = n
+            pendingFocusPath = nil
+        }
     }
 
     func goHome() {
-        if screen == .scanning { cancelScan() }
+        rememberFocus()
         hover = nil
         screen = .home
     }
 
     func rescanAll() {
-        guard let r = result else { return }
-        startScan(path: r.rootPath, restoreFocusPath: focus?.path)
+        guard let s = session else { return }
+        open(path: s.path, restoreFocusPath: focus?.path, fresh: true)
     }
 
     // MARK: - Navigation
@@ -172,17 +168,16 @@ final class WindowModel {
 
     // MARK: - Filters
 
-    func applyFilters() {
-        guard let r = result else { return }
-        r.root.applyFilters(prefs.filter)
+    func applyFilters(full: Bool = false) {
+        guard let session else { return }
+        session.applyCurrentFilters(full: full)
         // Make sure we're not looking at something that just got hidden.
         // Only the topmost excluded node carries the flag, so check the whole ancestry.
         if let f = focus, let hidden = f.ancestry.first(where: { $0.flags.contains(.excluded) }) {
-            focus = hidden.parent ?? r.root
+            focus = hidden.parent ?? session.root
         }
         if let s = selection, s.ancestry.contains(where: { $0.flags.contains(.excluded) }) { selection = nil }
         hover = nil
-        treeVersion += 1
     }
 
     // MARK: - Actions
@@ -216,13 +211,20 @@ final class WindowModel {
 
     func rescan(_ node: FileNode) {
         if node.isRoot { rescanAll(); return }
+        guard !isScanning else {
+            showToast("Wait for the scan to finish to rescan a folder", systemImage: "hourglass")
+            return
+        }
         let path = node.path
+        let session = session
         showToast("Rescanning “\(node.displayName)”…", systemImage: "arrow.clockwise", busy: true)
         let scanner = Scanner(path: path, filter: FilterOptions())
         Task { [weak self] in
             let r = await scanner.scan()
             guard let self else { return }
-            guard let r, let current = self.result?.root.descendant(atPath: path), let parent = current.parent else {
+            // Drop the result if the whole location was rescanned in the meantime.
+            guard let r, let session, self.session === session, !session.isScanning,
+                  let current = session.root.descendant(atPath: path), let parent = current.parent else {
                 self.showToast("Couldn’t rescan “\((path as NSString).lastPathComponent)”", systemImage: "exclamationmark.triangle")
                 return
             }
@@ -243,10 +245,10 @@ final class WindowModel {
         }
         adjust(from: parent, size: new.size - old.size, files: new.fileCount - old.fileCount)
         if let fp = focusPath, focus?.isSelfOrDescendant(of: old) == true {
-            focus = result?.root.descendant(atPath: fp) ?? new
+            focus = root?.descendant(atPath: fp) ?? new
         }
         if selection?.isSelfOrDescendant(of: old) == true { selection = nil }
-        applyFilters()
+        applyFilters(full: true)
     }
 
     private func adjust(from node: FileNode?, size: Int64, files: Int) {
@@ -264,7 +266,10 @@ final class WindowModel {
     func categoryTotals() -> [(FileCategory, Int64)] {
         guard let focus else { return [] }
         let key = ObjectIdentifier(focus)
-        if let c = legendCache, c.key == key, c.version == treeVersion { return c.value }
+        if let c = legendCache, c.key == key {
+            // This walks the whole subtree, so during a scan only redo it every few seconds.
+            if c.version == treeVersion || (isScanning && Date().timeIntervalSince(c.date) < 3) { return c.value }
+        }
         var totals = [Int64](repeating: 0, count: FileCategory.allCases.count)
         func walk(_ n: FileNode, _ inherited: FileCategory?) {
             if n.flags.contains(.excluded) { return }
@@ -273,12 +278,12 @@ final class WindowModel {
             case .directory:
                 let cat = inherited ?? ((n.flags.contains(.package) && n.fileExtension == "app") ? .application : nil)
                 for c in n.children { walk(c, cat) }
-            case .freeSpace: break
+            case .freeSpace, .unscanned: break
             }
         }
         walk(focus, nil)
         let value = FileCategory.allCases.map { ($0, totals[$0.rawValue]) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
-        legendCache = (key, treeVersion, value)
+        legendCache = (key, treeVersion, Date(), value)
         return value
     }
 

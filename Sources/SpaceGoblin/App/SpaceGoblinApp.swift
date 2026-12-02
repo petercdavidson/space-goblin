@@ -110,7 +110,7 @@ struct AppCommands: Commands {
             Button("Zoom Out") { model?.zoomOut() }
                 .keyboardShortcut(.upArrow, modifiers: .command)
                 .disabled(model?.canZoomOut != true)
-            Button("Go to Top") { if let r = model?.result?.root { model?.navigate(to: r) } }
+            Button("Go to Top") { if let r = model?.root { model?.navigate(to: r) } }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
                 .disabled(model?.canZoomOut != true)
             Divider()
@@ -126,10 +126,13 @@ struct AppCommands: Commands {
             Divider()
             Button("Rescan") { model?.rescanAll() }
                 .keyboardShortcut("r")
-                .disabled(model?.result == nil || model?.screen == .scanning)
+                .disabled(!inTreemap || model?.session == nil)
             Button("Rescan Selection") { if let s = model?.selection { model?.rescan(s) } }
                 .keyboardShortcut("r", modifiers: [.command, .option])
-                .disabled(!inTreemap || model?.selection == nil)
+                .disabled(!inTreemap || model?.selection == nil || model?.isScanning == true)
+            Button("Cancel Scan") { model?.cancelScan() }
+                .keyboardShortcut(".")
+                .disabled(!inTreemap || model?.isScanning != true)
             Divider()
             Button("Ignore Selection") { if let s = model?.selection { model?.ignore(s) } }
                 .keyboardShortcut("i", modifiers: [.command, .shift])

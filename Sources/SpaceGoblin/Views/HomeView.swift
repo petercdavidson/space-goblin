@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var hasFullDiskAccess = true
     @State private var selectedRecent: String?
     private var recents = RecentsStore.shared
+    private var store = ScanStore.shared
 
     init(model: WindowModel) {
         self.model = model
@@ -19,18 +20,18 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     header
                     if !hasFullDiskAccess { fullDiskAccessBanner }
-                    if let r = model.result { continueCard(r) }
+                    if !store.sessions.isEmpty { scansSection }
                     section("Disks", systemImage: "internaldrive") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
                             ForEach(volumes) { v in
-                                DiskCard(volume: v) { model.startScan(path: v.path) }
+                                DiskCard(volume: v, session: store.session(for: v.path)) { model.open(path: v.path) }
                             }
                         }
                     }
                     section("Locations", systemImage: "folder") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
                             ForEach(locations) { loc in
-                                LocationTile(location: loc) { model.startScan(path: loc.path) }
+                                LocationTile(location: loc, session: store.session(for: loc.path)) { model.open(path: loc.path) }
                             }
                         }
                     }
@@ -92,23 +93,21 @@ struct HomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.25)))
     }
 
-    private func continueCard(_ r: ScanResult) -> some View {
-        Button { model.showTreemap() } label: {
-            HStack(spacing: 12) {
-                Image(nsImage: Icons.icon(forPath: r.rootPath))
-                    .resizable().frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Return to \(r.root.displayName)").font(.headline)
-                    Text("\(Fmt.size(r.root.size)) · \(Fmt.count(r.root.fileCount)) files · scanned \(Fmt.shortDate(r.date))")
-                        .font(.callout).foregroundStyle(.secondary)
+    /// Running scans and kept results, kept until the app quits.
+    private var scansSection: some View {
+        section("Scans", systemImage: "square.stack.3d.up") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+                ForEach(store.sessions) { s in
+                    SessionCard(session: s,
+                                open: { model.show(s) },
+                                rescan: { model.open(path: s.path, fresh: true) },
+                                close: { model.close(s) })
                 }
-                Spacer()
-                Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(.tint)
             }
-            .padding(14)
-            .contentShape(Rectangle())
+            Text("Scans keep running in the background, and results stay here until you quit Space Goblin.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
-        .buttonStyle(CardButtonStyle())
     }
 
     private func section<Content: View>(_ title: String, systemImage: String, @ViewBuilder content: () -> Content) -> some View {
@@ -136,23 +135,25 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(recents.items, selection: $selectedRecent) { item in
-                        RecentRow(item: item, isLoaded: model.result?.rootPath == item.path)
+                        RecentRow(item: item, session: store.session(for: item.path))
                             .tag(item.path)
                     }
                     .listStyle(.inset)
                     .scrollContentBackground(.hidden)
                     .contextMenu(forSelectionType: String.self) { ids in
                         if let path = ids.first {
-                            Button("Scan") { model.startScan(path: path) }
-                            if model.result?.rootPath == path {
-                                Button("Show Previous Results") { model.showTreemap() }
+                            if store.session(for: path) != nil {
+                                Button("Open Results") { model.open(path: path) }
+                                Button("Rescan") { model.open(path: path, fresh: true) }
+                            } else {
+                                Button("Scan") { model.open(path: path) }
                             }
                             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                             Divider()
                             Button("Remove from Recents") { recents.remove(path) }
                         }
                     } primaryAction: { ids in
-                        if let path = ids.first { model.openRecent(path) }
+                        if let path = ids.first { model.open(path: path) }
                     }
                 }
             }
@@ -166,8 +167,8 @@ struct HomeView: View {
                 }
                 .disabled(recents.items.isEmpty)
                 Spacer()
-                Button("Scan") {
-                    if let p = selectedRecent { model.startScan(path: p) }
+                Button(selectedRecent.flatMap { store.session(for: $0) } != nil ? "Open" : "Scan") {
+                    if let p = selectedRecent { model.open(path: p) }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -203,8 +204,96 @@ struct CardButtonStyle: ButtonStyle {
     }
 }
 
+/// A running scan or kept results, on the Home screen.
+struct SessionCard: View {
+    let session: ScanSession
+    let open: () -> Void
+    let rescan: () -> Void
+    let close: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(nsImage: Icons.icon(forPath: session.path))
+                    .resizable().frame(width: 36, height: 36)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.displayName).font(.headline).lineLimit(1)
+                    if session.isScanning {
+                        let p = session.progress
+                        Group {
+                            if let f = session.fractionDone {
+                                ProgressView(value: f)
+                            } else {
+                                ProgressView().progressViewStyle(.linear)
+                            }
+                        }
+                        .controlSize(.small)
+                        Text("Scanning · \(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) so far")
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    } else if let r = session.result {
+                        Text("\(Fmt.size(r.root.size)) · \(Fmt.count(r.root.fileCount)) files")
+                            .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        Text("Scanned \(Fmt.relative(r.date)) in \(Fmt.duration(r.duration))")
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(.tint)
+            }
+            .padding(14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle())
+        .overlay(alignment: .topLeading) {
+            if hovering {
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color(white: 0.4))
+                }
+                .buttonStyle(.plain)
+                .offset(x: -6, y: -6)
+                .help(session.isScanning ? "Cancel this scan" : "Close these results")
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Open") { open() }
+            Button(session.isScanning ? "Restart Scan" : "Rescan") { rescan() }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: session.path)]) }
+            Divider()
+            Button(session.isScanning ? "Cancel Scan" : "Close Results") { close() }
+        }
+        .help(Fmt.abbreviate(session.path))
+    }
+}
+
+/// "Scanning 42%" or "Results ready", for disks and locations that have a session.
+struct SessionBadge: View {
+    let session: ScanSession
+
+    var body: some View {
+        Group {
+            if session.isScanning {
+                Label(session.fractionDone.map { "Scanning " + Fmt.percent(Int64($0 * 1000), of: 1000) } ?? "Scanning",
+                      systemImage: "hourglass")
+                    .foregroundStyle(.tint)
+            } else {
+                Label("Results ready", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .labelStyle(.titleAndIcon)
+        .lineLimit(1)
+    }
+}
+
 struct DiskCard: View {
     let volume: VolumeInfo
+    let session: ScanSession?
     let action: () -> Void
 
     var body: some View {
@@ -221,16 +310,20 @@ struct DiskCard: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     UsageBar(fraction: volume.fractionUsed)
-                    Text("\(Fmt.size(volume.free)) free of \(Fmt.size(volume.total))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("\(Fmt.size(volume.free)) free of \(Fmt.size(volume.total))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if let session { SessionBadge(session: session) }
+                    }
                 }
             }
             .padding(14)
             .contentShape(Rectangle())
         }
         .buttonStyle(CardButtonStyle())
-        .help("Scan \(volume.name)")
+        .help(session == nil ? "Scan \(volume.name)" : "Open \(volume.name)")
     }
 }
 
@@ -260,6 +353,7 @@ struct UsageBar: View {
 
 struct LocationTile: View {
     let location: Location
+    let session: ScanSession?
     let action: () -> Void
     @State private var hovering = false
 
@@ -270,6 +364,15 @@ struct LocationTile: View {
                     .resizable()
                     .frame(width: 56, height: 56)
                     .scaleEffect(hovering ? 1.06 : 1)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let session {
+                            Image(systemName: session.isScanning ? "hourglass.circle.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 17))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, session.isScanning ? Color.accentColor : Color.green)
+                                .offset(x: 3, y: 3)
+                        }
+                    }
                 Text(location.name)
                     .font(.callout)
                     .lineLimit(1)
@@ -284,7 +387,8 @@ struct LocationTile: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.snappy(duration: 0.15), value: hovering)
-        .help("Scan \(Fmt.abbreviate(location.path))")
+        .help(session == nil ? "Scan \(Fmt.abbreviate(location.path))"
+              : session!.isScanning ? "Scanning \(Fmt.abbreviate(location.path))" : "Open results for \(Fmt.abbreviate(location.path))")
     }
 }
 
@@ -317,7 +421,7 @@ struct NewScanCard: View {
 
 struct RecentRow: View {
     let item: RecentScan
-    let isLoaded: Bool
+    let session: ScanSession?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -332,9 +436,7 @@ struct RecentRow: View {
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(Fmt.size(item.size)).font(.callout.monospacedDigit())
-                if isLoaded {
-                    Text("Loaded").font(.caption2.weight(.semibold)).foregroundStyle(.tint)
-                }
+                if let session { SessionBadge(session: session) }
             }
         }
         .padding(.vertical, 3)

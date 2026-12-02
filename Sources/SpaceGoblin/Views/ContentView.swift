@@ -10,7 +10,6 @@ struct ContentView: View {
         ZStack {
             switch model.screen {
             case .home: HomeView(model: model)
-            case .scanning: ScanningView(model: model)
             case .treemap: TreemapScreen(model: model)
             }
         }
@@ -20,7 +19,7 @@ struct ContentView: View {
         .focusedSceneValue(\.windowModel, model)
         .onChange(of: prefs.filter) { model.applyFilters() }
         .onChange(of: PendingScans.shared.paths, initial: true) {
-            if let next = PendingScans.shared.take() { model.startScan(path: next.path, restoreFocusPath: next.focus) }
+            if let next = PendingScans.shared.take() { model.open(path: next.path, restoreFocusPath: next.focus) }
         }
         .overlay(alignment: .bottomLeading) {
             // On the treemap screen the version sits at the end of the status bar instead.
@@ -40,9 +39,9 @@ struct ContentView: View {
         }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: { $0.hasDirectoryPath || isDirectory($0) }) else { return false }
-            model.startScan(path: url.path)
+            model.open(path: url.path)
             return true
-        } isTargeted: { dropTargeted = $0 && model.screen != .scanning }
+        } isTargeted: { dropTargeted = $0 }
     }
 
     private func isDirectory(_ url: URL) -> Bool {
@@ -75,10 +74,6 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { model.chooseFolderToScan() } label: { Label("Scan Folder…", systemImage: "folder.badge.plus") }
                     .help("Choose a disk or folder to scan")
-            }
-        case .scanning:
-            ToolbarItem(placement: .navigation) {
-                Button { model.goHome() } label: { Label("Home", systemImage: "house") }
             }
         }
     }

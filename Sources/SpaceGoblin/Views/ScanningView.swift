@@ -1,61 +1,62 @@
 import SwiftUI
 
-struct ScanningView: View {
+/// Shown under the treemap while its scan is running.
+struct ScanProgressBar: View {
     let model: WindowModel
+    let session: ScanSession
 
     var body: some View {
-        let p = model.progress
-        let path = model.scanTarget ?? "/"
-        VStack(spacing: 18) {
-            Image(nsImage: Icons.icon(forPath: path))
-                .resizable()
-                .frame(width: 96, height: 96)
-                .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-            VStack(spacing: 4) {
-                Text("Scanning “\(FileManager.default.displayName(atPath: path))”…")
-                    .font(.title2.weight(.semibold))
-                Text(Fmt.abbreviate(path))
-                    .foregroundStyle(.secondary)
+        let p = session.progress
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Scanning").fontWeight(.semibold)
+            Text("\(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) · \(Fmt.duration(Date().timeIntervalSince(session.start)))")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            if let f = session.fractionDone {
+                ProgressView(value: f).frame(width: 120)
+                Text(Fmt.percent(Int64(f * 1000), of: 1000)).monospacedDigit().foregroundStyle(.secondary)
             }
-
-            Group {
-                if let est = model.scanEstimate, est > 0 {
-                    ProgressView(value: min(Double(p.bytes) / Double(est), 0.99))
-                } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                }
-            }
-            .frame(width: 380)
-
-            HStack(spacing: 30) {
-                stat("Files", Fmt.count(p.files))
-                stat("Folders", Fmt.count(p.dirs))
-                stat("Size", Fmt.size(p.bytes))
-                stat("Elapsed", Fmt.duration(Date().timeIntervalSince(model.scanStart)))
-            }
-
-            Text(p.currentPath)
+            Text(Fmt.abbreviate(p.currentPath))
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(p.currentPath)
+            Button("Cancel Scan", role: .cancel) { model.cancelScan() }
+                .controlSize(.small)
+                .help("Stop scanning and discard these results")
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
 
-            Button("Cancel") { model.cancelScan() }
-                .keyboardShortcut(.cancelAction)
-                .controlSize(.large)
-                .padding(.top, 6)
+/// Fills the treemap area until the first folders of a scan arrive.
+struct ScanPlaceholder: View {
+    let session: ScanSession
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(nsImage: Icons.icon(forPath: session.path))
+                .resizable()
+                .frame(width: 80, height: 80)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+            Text("Scanning “\(session.displayName)”…")
+                .font(.title2.weight(.semibold))
+            Text("Folders appear here as they’re read. You can look around while the scan continues.")
+                .foregroundStyle(.secondary)
+            ProgressView().controlSize(.small).padding(.top, 4)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func stat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).font(.title3.monospacedDigit().weight(.medium))
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(minWidth: 80)
+        .foregroundStyle(.white)
+        .allowsHitTesting(false)
     }
 }

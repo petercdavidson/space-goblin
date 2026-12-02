@@ -47,6 +47,7 @@ enum Palette {
 
     static let folderGray = RGB(0.27, 0.28, 0.31)
     static let freeSpace = RGB(0.22, 0.23, 0.25)
+    static let unscanned = RGB(0.15, 0.155, 0.17)
 
     static func base(_ index: Int) -> RGB { bases[index % bases.count] }
 

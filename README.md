@@ -32,9 +32,13 @@ counts folders macOS refused to let it read.
 - **Locations**: Home, Applications, Desktop, Documents, Downloads, Library, Movies, Music,
   Pictures, Public, iCloud Drive, and more; click to scan.
 - **New Scan**: pick any folder (⌘O), or drop a folder on the window or Dock icon.
-- **Recent Scans**: path, last-scan date, and size. Double-click (or select → Scan) to rescan.
-  Right-click to remove one, or use Clear Recents. "Return to …" reopens the last results
-  without rescanning.
+- **Scans**: every scan you've run this session, with live progress for ones still running.
+  Scans keep going in the background when you return Home (several can run at once), and
+  results stay loaded until you quit, rescan that location, or close the card (✕ on hover).
+  Disks, locations, and recents with loaded results show a "Results ready" / "Scanning" badge
+  and open those results instead of scanning again; use Rescan (⌘R) for a fresh scan.
+- **Recent Scans**: path, last-scan date, and size. Double-click (or select → Open/Scan) to open.
+  Right-click to rescan or remove one, or use Clear Recents.
 
 **Treemap**
 - Nested folders with name and size headers. Files are drawn as page icons with a folded
@@ -60,17 +64,22 @@ counts folders macOS refused to let it read.
 **Scanner**
 - Multi-threaded `readdir`/`fstatat` walker. Reports allocated size on disk (matches `du`),
   counts hard links once, and skips other mounted volumes and APFS system-volume duplicates.
-- Shows live progress (files, folders, bytes, current path); you can cancel at any time.
+- **Live treemap**: the map opens right away and fills in as folders are read (refreshing
+  about every ¾ s with a quick crossfade), so you can hover, zoom, and Quick Look mid-scan.
+  Folders still being read have a dashed outline and a "…" after their size. On a whole-disk
+  scan, a dotted **Not scanned yet** block stands in for the rest and shrinks as the scan goes.
+- A progress strip under the map shows files, size, elapsed time, % (for disks), and the current
+  path, with **Cancel Scan** (⌘.). Rescanning a single folder waits until the scan finishes.
 
 ## Project layout
 
 ```
 Sources/SpaceGoblin/
   App/        SpaceGoblinApp.swift   app entry, menu commands, Dock/"Open With" handling
-  Model/      FileNode, Scanner, WindowModel (per-window state & actions), Preferences/Recents
+  Model/      FileNode, Scanner, ScanSession (live scans & kept results), WindowModel (per-window state & actions), Preferences/Recents
   Treemap/    TreemapLayout (squarified layout), TreemapRenderer (bitmap drawing),
               TreemapNSView (events, hover, context menu, Quick Look, zoom animation), Palette
-  Views/      ContentView, HomeView, ScanningView, TreemapScreen (breadcrumbs, menus, hover card, status bar)
+  Views/      ContentView, HomeView, ScanningView (progress strip), TreemapScreen (breadcrumbs, menus, hover card, status bar)
   Util/       formatting, volumes/locations, permissions, benchmark & self-test
 scripts/make_icon.swift   draws the app icon (build.sh turns it into AppIcon.icns)
 ```
@@ -80,6 +89,7 @@ scripts/make_icon.swift   draws the app icon (build.sh turns it into AppIcon.icn
 ```bash
 BIN="$(swift build -c release --show-bin-path)/SpaceGoblin"
 "$BIN" --bench /Applications                  # scan + print stats, no UI
-"$BIN" --selftest /path/to/scratch/folder     # exercises zoom/rescan/ignore/layout (read-only)
+"$BIN" --selftest /path/to/scratch/folder     # exercises live scans, sessions, zoom/rescan/ignore/layout (read-only)
+SG_TRACE=1 "$BIN" --selftest /Applications     # …and prints the cost of each live-scan refresh
 open "build/Space Goblin.app" --args --scan ~/Downloads --focus ~/Downloads/Old
 ```

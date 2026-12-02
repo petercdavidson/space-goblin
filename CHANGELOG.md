@@ -7,6 +7,23 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.2.0 (build 4) — 2026-12-02
+
+- **Live treemap while scanning.** The treemap opens as soon as a scan starts and fills in as
+  folders are read, so you can hover, zoom, Quick Look and Show in Finder mid-scan. Folders still
+  being read have a dashed outline and "…" after their size; refreshes crossfade in about every ¾ s.
+  On whole-disk scans a dotted **Not scanned yet** block shows the space still to be read.
+  A progress strip under the map replaces the old full-screen progress view.
+- **Background scans.** Going Home no longer cancels a scan, and several can run at once.
+  Running scans appear on Home in a new **Scans** section with live progress.
+- **Kept results.** Finished scans stay loaded until you quit, rescan that location (⌘R), or close
+  them from Home. Opening a disk, location, recent, or dropped folder that has results shows them
+  instead of rescanning; each remembers where you were zoomed. Badges mark what's loaded.
+- Added **Cancel Scan** (⌘.). Rescanning a single folder is disabled until the scan finishes.
+- Under the hood: scanner workers hand finished directory reads to the main thread, which
+  attaches them and recomputes only the parts of the tree that changed (≈10 ms per refresh
+  for 1.2 M files, no slowdown in scan time).
+
 ## 2.1.1 (build 3) — 2026-12-02
 
 - **Fix:** network (SMB) drives and other non-APFS volumes showed as 100% full with 0 bytes free.

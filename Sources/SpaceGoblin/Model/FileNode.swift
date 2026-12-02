@@ -7,6 +7,8 @@ final class FileNode: @unchecked Sendable {
         case file
         case directory
         case freeSpace
+        /// Placeholder for the part of a disk a live scan hasn't reached yet.
+        case unscanned
     }
 
     struct Flags: OptionSet, Sendable {
@@ -19,12 +21,18 @@ final class FileNode: @unchecked Sendable {
         static let unreadable = Flags(rawValue: 1 << 3)
         /// Hidden from the current view by the ignore settings (computed).
         static let excluded = Flags(rawValue: 1 << 4)
+        /// Live scan: this node or something below it changed since sizes were last computed.
+        static let dirty = Flags(rawValue: 1 << 5)
+        /// Live scan: a directory whose contents haven't all been read yet.
+        static let scanning = Flags(rawValue: 1 << 6)
     }
 
     /// For the root node this is the full path; for every other node it is the file name.
     var name: String
     let kind: Kind
     var flags: Flags
+    /// Live scan: subdirectories not yet fully read. Declared here so it fits in padding.
+    var pendingSubdirs: Int32 = 0
     /// Raw allocated size on disk (sum of descendants for directories).
     var size: Int64
     /// Size after ignore filters are applied.
@@ -71,13 +79,25 @@ final class FileNode: @unchecked Sendable {
         return n
     }
 
-    /// Display size not counting a free-space pseudo node.
+    /// Free space and not-yet-scanned placeholders, which aren't real files.
+    var isPseudo: Bool { kind == .freeSpace || kind == .unscanned }
+
+    /// Display size not counting free-space / not-yet-scanned pseudo nodes.
     var usedDisplaySize: Int64 {
         var s = displaySize
         if isRoot {
-            for c in children where c.kind == .freeSpace && !c.flags.contains(.excluded) { s -= c.displaySize }
+            for c in children where c.isPseudo { s -= c.displaySize }
         }
         return s
+    }
+
+    /// Flags this node and its ancestors as needing their sizes recomputed.
+    func markDirty() {
+        var n: FileNode? = self
+        while let c = n, !c.flags.contains(.dirty) {
+            c.flags.insert(.dirty)
+            n = c.parent
+        }
     }
 
     /// Chain from the tree root down to (and including) this node.
@@ -129,57 +149,60 @@ struct FilterOptions: Equatable, Sendable {
 }
 
 extension FileNode {
-    /// Computes raw `size` and `fileCount` for directories from their children.
-    @discardableResult
-    func aggregate() -> (Int64, Int) {
-        guard kind == .directory else { return (size, kind == .file ? 1 : 0) }
-        var total: Int64 = 0
-        var count = 0
-        for c in children {
-            let (s, n) = c.aggregate()
-            total += s
-            count += n
-        }
-        size = total
-        fileCount = count
-        return (total, count)
-    }
-
-    /// Recomputes `displaySize` / `.excluded` for the whole tree and re-sorts children.
-    /// Must be called on the root node.
-    func applyFilters(_ options: FilterOptions) {
+    /// Recomputes raw `size` / `fileCount` for directories, `displaySize` / `.excluded` for every
+    /// node, and re-sorts children largest first. Must be called on the root node.
+    /// With `onlyDirty`, only directories flagged `.dirty` (and their direct children) are
+    /// revisited, which keeps refreshes cheap during a live scan; the filters must not have
+    /// changed since the last full pass.
+    func applyFilters(_ options: FilterOptions, onlyDirty: Bool = false) {
         var ignored = Set<ObjectIdentifier>()
         for p in options.ignoredPaths {
             if let n = descendant(atPath: p), n !== self { ignored.insert(ObjectIdentifier(n)) }
         }
-        _ = recompute(options, ignored: ignored, isRoot: true)
+        recompute(options, ignored: ignored, isRoot: true, parentHidden: false, onlyDirty: onlyDirty)
     }
 
-    private func recompute(_ o: FilterOptions, ignored: Set<ObjectIdentifier>, isRoot: Bool) -> Int64 {
+    private func recompute(_ o: FilterOptions, ignored: Set<ObjectIdentifier>, isRoot: Bool,
+                           parentHidden: Bool, onlyDirty: Bool) {
         var excluded = false
         if !isRoot {
             if !ignored.isEmpty && ignored.contains(ObjectIdentifier(self)) { excluded = true }
             switch kind {
             case .freeSpace: if o.hideFreeSpace { excluded = true }
             case .file: if o.hideRestricted && flags.contains(.restricted) { excluded = true }
-            case .directory: break
+            case .directory, .unscanned: break
             }
             if o.hideHidden && flags.contains(.hidden) { excluded = true }
         }
-        if excluded {
-            flags.insert(.excluded)
-            displaySize = 0
-            return 0
+        // Only the topmost excluded node carries the flag.
+        if excluded { flags.insert(.excluded) } else { flags.remove(.excluded) }
+        let hidden = parentHidden || excluded
+
+        guard kind == .directory else {
+            displaySize = hidden ? 0 : size
+            return
         }
-        flags.remove(.excluded)
-        if kind == .directory {
-            var total: Int64 = 0
-            for c in children { total += c.recompute(o, ignored: ignored, isRoot: false) }
-            if children.count > 1 { children.sort { $0.displaySize > $1.displaySize } }
-            displaySize = total
-        } else {
-            displaySize = size
+        guard !onlyDirty || flags.contains(.dirty) else {
+            // Unchanged since the last pass: raw size and display size still hold.
+            if hidden { displaySize = 0 }
+            return
         }
-        return displaySize
+        flags.remove(.dirty)
+        // Hidden subtrees are still walked so their raw sizes stay right.
+        var total: Int64 = 0
+        var count = 0
+        var shown: Int64 = 0
+        for c in children {
+            c.recompute(o, ignored: ignored, isRoot: false, parentHidden: hidden, onlyDirty: onlyDirty)
+            if !c.isPseudo {
+                total += c.size
+                count += c.fileCount
+            }
+            shown += c.displaySize
+        }
+        size = total
+        fileCount = count
+        if !hidden && children.count > 1 { children.sort { $0.displaySize > $1.displaySize } }
+        displaySize = hidden ? 0 : shown
     }
 }

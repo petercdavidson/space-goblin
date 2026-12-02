@@ -73,15 +73,23 @@ enum TreemapRenderer {
         switch item.kind {
         case .directory:
             let fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode)
+            let scanning = item.node.flags.contains(.scanning)
             let path = roundedPath(r, radius: item.depth == 0 ? 5 : 4)
             ctx.addPath(path)
             ctx.setFillColor(fill.cg())
             ctx.fillPath()
             if r.width > 3 && r.height > 3 {
                 ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: item.depth == 0 ? 4.5 : 3.5))
-                ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
+                if scanning {
+                    // Still being read: a lighter dashed outline.
+                    ctx.setStrokeColor(fill.mix(.white, 0.55).cg(0.9))
+                    ctx.setLineDash(phase: 0, lengths: [4, 3])
+                } else {
+                    ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
+                }
                 ctx.setLineWidth(1)
                 ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
             }
             if item.expanded {
                 // Subtle inset area behind children.
@@ -95,7 +103,7 @@ enum TreemapRenderer {
                 }
             }
             if r.width >= 26 && r.height >= 13 {
-                drawHeader(name: item.node.name, size: item.node.displaySize, in: r, fill: fill)
+                drawHeader(name: item.node.name, size: item.node.displaySize, scanning: scanning, in: r, fill: fill)
             }
 
         case .file:
@@ -211,15 +219,45 @@ enum TreemapRenderer {
                 ("Free Space" as NSString).draw(in: CGRect(x: r.minX + 4, y: y, width: r.width - 8, height: 14), withAttributes: t.name)
                 (Fmt.size(item.node.displaySize) as NSString).draw(in: CGRect(x: r.minX + 4, y: y + 14, width: r.width - 8, height: 14), withAttributes: t.size)
             }
+
+        case .unscanned:
+            let path = roundedPath(r, radius: 5)
+            ctx.addPath(path)
+            ctx.setFillColor(Palette.unscanned.cg())
+            ctx.fillPath()
+            // A sparse dot grid: space that's there but not mapped yet.
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            ctx.setFillColor(RGB.white.cg(0.07))
+            var y = r.minY + 6
+            while y < r.maxY {
+                var x = r.minX + 6
+                while x < r.maxX {
+                    ctx.fill(CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+                    x += 12
+                }
+                y += 12
+            }
+            ctx.restoreGState()
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: 4.5))
+            ctx.setStrokeColor(RGB.white.cg(0.1))
+            ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [2, 4])
+            ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+            if r.width >= 80 && r.height >= 34 {
+                drawPill(lines: ["Not scanned yet", "≈ " + Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
+            }
         }
     }
 
-    private static func drawHeader(name: String, size: Int64, in r: CGRect, fill: RGB) {
+    private static func drawHeader(name: String, size: Int64, scanning: Bool, in r: CGRect, fill: RGB) {
         let t = fill.prefersDarkText ? darkText : lightText
         let textRect = CGRect(x: r.minX + 6, y: r.minY + 2, width: r.width - 12, height: 14)
         var nameRect = textRect
         if r.width > 110 {
-            let sizeStr = Fmt.size(size) as NSString
+            let sizeStr = (scanning ? Fmt.size(size) + "…" : Fmt.size(size)) as NSString
             let sw = sizeStr.size(withAttributes: t.headerSize).width
             let nw = (name as NSString).size(withAttributes: t.header).width
             if nw + sw + 14 <= textRect.width {

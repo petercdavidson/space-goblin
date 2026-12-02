@@ -13,18 +13,53 @@ enum SelfTest {
         }
         func consistent(_ n: FileNode) -> Bool {
             guard n.isDirectory else { return true }
-            let s = n.children.filter { $0.kind != .freeSpace }.reduce(Int64(0)) { $0 + $1.size }
+            let s = n.children.filter { !$0.isPseudo }.reduce(Int64(0)) { $0 + $1.size }
             let c = n.children.reduce(0) { $0 + $1.fileCount }
-            return s == n.size && c == n.fileCount && n.children.allSatisfy { $0.parent === n && consistent($0) }
+            let sorted = zip(n.children, n.children.dropFirst()).allSatisfy { $0.displaySize >= $1.displaySize }
+            return s == n.size && c == n.fileCount && sorted && n.pendingSubdirs == 0
+                && n.children.allSatisfy { $0.parent === n && consistent($0) }
+        }
+        func anyFlag(_ n: FileNode, _ f: FileNode.Flags) -> Bool {
+            !n.flags.isDisjoint(with: f) || n.children.contains { anyFlag($0, f) }
         }
         func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
         Task { @MainActor in
-            m.startScan(path: path)
-            while m.screen == .scanning { await wait(0.05) }
+            m.open(path: path)
+            check(m.screen == .treemap && m.isScanning, "treemap shows while scanning")
+            var sawPartial = false
+            while m.isScanning {
+                if let r = m.root, r.children.contains(where: { !$0.isPseudo }), r.flags.contains(.scanning) { sawPartial = true }
+                await wait(0.05)
+            }
             guard let root = m.result?.root else { print("scan failed"); exit(1) }
             print("scanned \(root.path): \(root.fileCount) files, \(root.size) bytes")
-            check(consistent(root), "tree sizes consistent after scan")
+            print("  (partial tree visible during scan: \(sawPartial); live scan took \(Fmt.duration(m.result?.duration ?? 0)))")
+            check(consistent(root), "tree sizes consistent after live scan")
+            check(!anyFlag(root, [.scanning, .dirty]), "no folders left marked scanning or dirty")
+            check(!root.children.contains { $0.kind == .unscanned }, "not-scanned placeholder removed")
+
+            // The incrementally built tree must match a one-shot scan of the same folder.
+            let direct = Scanner(path: path, filter: Preferences.shared.filter)
+            if let d = await direct.scan() {
+                check(d.root.size == root.size && d.root.fileCount == root.fileCount,
+                      "live totals match a direct scan (\(d.root.size) / \(d.root.fileCount))")
+            }
+
+            // Sessions: going Home keeps results; opening again reuses them; fresh replaces them.
+            let s = m.session
+            m.goHome()
+            m.open(path: path)
+            check(m.session === s && !m.isScanning, "reopening shows kept results")
+            m.open(path: path, fresh: true)
+            check(m.session !== s && m.isScanning, "rescan starts a new session")
+            check(ScanStore.shared.sessions.count == 1, "old session replaced")
+            m.goHome()
+            check(m.session?.isScanning == true, "scan keeps running after going Home")
+            while m.isScanning { await wait(0.05) }
+            m.open(path: path)
+            guard let root = m.root, m.result != nil else { print("rescan failed"); exit(1) }
+            check(consistent(root), "background scan finished consistent")
 
             let dirs = root.children.filter(\.isDirectory)
             if let d = dirs.first {

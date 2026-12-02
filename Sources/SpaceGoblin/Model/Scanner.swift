@@ -23,11 +23,25 @@ struct ScanResult: @unchecked Sendable {
 /// Multi-threaded directory scanner. Worker threads pull directories off a shared stack,
 /// read them with readdir/fstatat, and push subdirectories back. Sizes are allocated
 /// sizes (st_blocks), hard links are counted once, and other mount points are skipped.
+///
+/// In **live** mode the workers never modify a node that's already part of the tree: each
+/// directory read is queued as a `DirectoryRead` and the main thread attaches it (see
+/// `ScanSession`), so the tree can be drawn and explored while the scan runs. Otherwise the
+/// workers build the tree directly and `scan()` returns it finished (rescans, `--bench`).
 final class Scanner: @unchecked Sendable {
     let rootPath: String
     let isVolume: Bool
+    let live: Bool
+    /// The tree's root, or nil if the path can't be read.
+    let root: FileNode?
     /// For volume scans: used bytes on the volume, for a progress estimate.
     let estimatedTotal: Int64?
+
+    struct DirectoryRead {
+        let node: FileNode
+        let children: [FileNode]
+        let ok: Bool
+    }
 
     private let filter: FilterOptions
     private let lock = NSCondition()
@@ -36,6 +50,7 @@ final class Scanner: @unchecked Sendable {
     private var progress = ScanProgress()
     private var unreadable = 0
     private var cancelled = false
+    private var reads: [DirectoryRead] = []
     private let skipPaths: Set<String>
     private let myUID = getuid()
 
@@ -43,11 +58,12 @@ final class Scanner: @unchecked Sendable {
     private let inodeLock = NSLock()
     private var seenInodes = Set<Inode>()
 
-    init(path: String, filter: FilterOptions) {
+    init(path: String, filter: FilterOptions, live: Bool = false) {
         var p = (path as NSString).standardizingPath
         if p.isEmpty { p = "/" }
         rootPath = p
         self.filter = filter
+        self.live = live
         let mounts = Scanner.mountPoints()
         isVolume = mounts.contains(p)
         var skip = mounts
@@ -57,17 +73,53 @@ final class Scanner: @unchecked Sendable {
         skip.remove(p)
         skipPaths = skip
         if isVolume,
-           let v = try? URL(fileURLWithPath: p).resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
-           let total = v.volumeTotalCapacity, let free = v.volumeAvailableCapacity {
-            estimatedTotal = Int64(total - free)
+           let v = try? URL(fileURLWithPath: p).resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]),
+           let total = v.volumeTotalCapacity {
+            estimatedTotal = max(0, Int64(total) - VolumeInfo.freeSpace(v))
         } else {
             estimatedTotal = nil
+        }
+
+        var st = stat()
+        if lstat(p, &st) == 0 {
+            var flags: FileNode.Flags = []
+            let lastComponent = (p as NSString).lastPathComponent
+            if lastComponent.hasPrefix(".") { flags.insert(.hidden) }
+            if st.st_uid != getuid() { flags.insert(.restricted) }
+            if Scanner.isPackage(lastComponent) { flags.insert(.package) }
+            let mtime = TimeInterval(st.st_mtimespec.tv_sec)
+            if (st.st_mode & S_IFMT) == S_IFDIR {
+                if live { flags.insert(.scanning) }
+                root = FileNode(name: p, kind: .directory, flags: flags, modified: mtime)
+            } else {
+                root = FileNode(name: p, kind: .file, flags: flags, size: Int64(st.st_blocks) * 512, modified: mtime)
+            }
+        } else {
+            root = nil
         }
     }
 
     var snapshot: ScanProgress {
         lock.lock(); defer { lock.unlock() }
         return progress
+    }
+
+    /// Live mode: directory reads finished since the last call, in the order they happened
+    /// (a directory's read always comes before its subdirectories' reads).
+    /// Also returns the bytes counted so far, which matches exactly the reads taken up to now.
+    func takeReads() -> ([DirectoryRead], Int64) {
+        lock.lock(); defer { lock.unlock() }
+        let r = reads
+        reads = []
+        return (r, progress.bytes)
+    }
+
+    /// A Free Space node for a volume root, or nil.
+    static func freeSpaceNode(forVolume path: String) -> FileNode? {
+        guard let v = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        else { return nil }
+        let free = VolumeInfo.freeSpace(v)
+        return free > 0 ? FileNode(name: "Free Space", kind: .freeSpace, size: free) : nil
     }
 
     func cancel() {
@@ -93,19 +145,13 @@ final class Scanner: @unchecked Sendable {
         }
     }
 
+    /// Returns nil if the scan was cancelled or the path can't be read. In live mode the
+    /// returned tree is not yet sized or filtered: the caller finishes applying `takeReads()`.
     private func run() -> ScanResult? {
         let start = Date()
-        var st = stat()
-        guard lstat(rootPath, &st) == 0 else { return nil }
-        let root: FileNode
-        var rootFlags: FileNode.Flags = []
-        let lastComponent = (rootPath as NSString).lastPathComponent
-        if lastComponent.hasPrefix(".") { rootFlags.insert(.hidden) }
-        if st.st_uid != myUID { rootFlags.insert(.restricted) }
-        if Scanner.isPackage(lastComponent) { rootFlags.insert(.package) }
+        guard let root else { return nil }
 
-        if (st.st_mode & S_IFMT) == S_IFDIR {
-            root = FileNode(name: rootPath, kind: .directory, flags: rootFlags, modified: TimeInterval(st.st_mtimespec.tv_sec))
+        if root.kind == .directory {
             stack = [(root, rootPath)]
             let workers = max(2, min(ProcessInfo.processInfo.activeProcessorCount, 8))
             let group = DispatchGroup()
@@ -121,24 +167,20 @@ final class Scanner: @unchecked Sendable {
             }
             group.wait()
         } else {
-            root = FileNode(name: rootPath, kind: .file, flags: rootFlags,
-                            size: Int64(st.st_blocks) * 512, modified: TimeInterval(st.st_mtimespec.tv_sec))
+            lock.lock()
             progress.files = 1
+            progress.bytes = root.size
+            lock.unlock()
         }
         if isCancelled { return nil }
 
-        root.aggregate()
-
-        if isVolume,
-           let v = try? URL(fileURLWithPath: rootPath).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) {
-            let free = VolumeInfo.freeSpace(v)
-            if free > 0 {
-                let fs = FileNode(name: "Free Space", kind: .freeSpace, size: free)
+        if !live {
+            if isVolume, let fs = Scanner.freeSpaceNode(forVolume: rootPath) {
                 fs.parent = root
                 root.children.append(fs)
             }
+            root.applyFilters(filter)  // also totals directory sizes
         }
-        root.applyFilters(filter)
 
         lock.lock(); defer { lock.unlock() }
         return ScanResult(root: root, rootPath: rootPath, isVolume: isVolume,
@@ -162,10 +204,16 @@ final class Scanner: @unchecked Sendable {
             lock.unlock()
 
             var subdirs: [(FileNode, String)] = []
-            let (files, bytes, ok) = readDirectory(node, path: path, subdirs: &subdirs)
+            let (children, files, bytes, ok) = readDirectory(path: path, parent: node, subdirs: &subdirs)
+            if !live {
+                node.children = children
+                if !ok { node.flags.insert([.unreadable, .restricted]) }
+            }
 
             lock.lock()
             active -= 1
+            // Queue the read before its subdirectories can be picked up, so reads stay in order.
+            if live { reads.append(DirectoryRead(node: node, children: children, ok: ok)) }
             stack.append(contentsOf: subdirs)
             progress.files += files
             progress.dirs += 1
@@ -176,11 +224,10 @@ final class Scanner: @unchecked Sendable {
         }
     }
 
-    private func readDirectory(_ node: FileNode, path: String, subdirs: inout [(FileNode, String)]) -> (Int, Int64, Bool) {
-        guard let dir = opendir(path) else {
-            node.flags.insert([.unreadable, .restricted])
-            return (0, 0, false)
-        }
+    /// Reads one directory. Must not modify `parent`: in live mode the main thread may be reading it.
+    private func readDirectory(path: String, parent node: FileNode,
+                               subdirs: inout [(FileNode, String)]) -> ([FileNode], Int, Int64, Bool) {
+        guard let dir = opendir(path) else { return ([], 0, 0, false) }
         defer { closedir(dir) }
         let fd = dirfd(dir)
         let prefix = path == "/" ? "/" : path + "/"
@@ -214,6 +261,7 @@ final class Scanner: @unchecked Sendable {
                 let childPath = prefix + name
                 if skipPaths.contains(childPath) { continue }
                 if Scanner.isPackage(name) { flags.insert(.package) }
+                if live { flags.insert(.scanning) }
                 let child = FileNode(name: name, kind: .directory, flags: flags, modified: mtime)
                 child.parent = node
                 children.append(child)
@@ -235,8 +283,7 @@ final class Scanner: @unchecked Sendable {
             }
             // Symlinks, sockets, devices etc. are ignored.
         }
-        node.children = children
-        return (files, bytes, true)
+        return (children, files, bytes, true)
     }
 
     // MARK: - Helpers

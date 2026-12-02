@@ -29,9 +29,10 @@ final class TreemapNSView: NSView {
     private var magnifyAccumulator: CGFloat = 0
 
     private struct Transition {
+        enum Kind { case zoomIn, zoomOut, crossfade }
         let start: CFTimeInterval
         let duration: CFTimeInterval
-        let zoomIn: Bool
+        let kind: Kind
         let oldImage: CGImage
         let newImage: CGImage
         /// Zoom in: the target's rect in the old layout. Zoom out: the old root's rect in the new layout.
@@ -40,6 +41,10 @@ final class TreemapNSView: NSView {
 
     private var transition: Transition?
     private var displayLink: CADisplayLink?
+    /// True while a zoom animation runs (clicks and hover wait for it; a crossfade doesn't block them).
+    private var isZooming: Bool { transition.map { $0.kind != .crossfade } ?? false }
+    /// The tree is still growing (a live scan): refreshes crossfade, and folder rescans are off.
+    private(set) var isScanning = false
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -57,8 +62,10 @@ final class TreemapNSView: NSView {
     // MARK: - Updates from SwiftUI
 
     func update(root newRoot: FileNode?, version newVersion: Int, selection newSelection: FileNode?,
-                colorMode newMode: ColorMode, animate newAnimate: Bool) {
+                colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool) {
         animate = newAnimate
+        let wasScanning = isScanning
+        isScanning = scanning
         let rootChanged = newRoot !== root
         if rootChanged {
             let oldRoot = root, oldItems = items, oldImage = image
@@ -71,9 +78,14 @@ final class TreemapNSView: NSView {
             }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         } else if newVersion != version || newMode != colorMode {
+            let oldImage = image
             version = newVersion
             colorMode = newMode
             rebuild()
+            // Live-scan refreshes (and the final one) blend in rather than jump.
+            if animate, scanning || wasScanning, !isZooming, let oldImage, let newImage = image {
+                startCrossfade(from: oldImage, to: newImage)
+            }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         }
         if newSelection !== selection || rootChanged {
@@ -135,11 +147,13 @@ final class TreemapNSView: NSView {
         ctx.setFillColor(Palette.background.cg())
         ctx.fill(dirtyRect)
 
-        if let t = transition {
+        if let t = transition, t.kind != .crossfade {
             drawTransition(t, ctx)
             return
         }
-        if let image {
+        if let t = transition, t.oldImage.width == t.newImage.width, t.oldImage.height == t.newImage.height {
+            drawTransition(t, ctx)
+        } else if let image {
             drawImage(image, in: CGRect(origin: .zero, size: layoutSize), ctx: ctx)
         }
         if let i = selectionIndex, i < items.count {
@@ -179,6 +193,21 @@ final class TreemapNSView: NSView {
 
     // MARK: - Zoom transitions
 
+    private func startCrossfade(from oldImage: CGImage, to newImage: CGImage) {
+        transition = Transition(start: CACurrentMediaTime(), duration: 0.28, kind: .crossfade,
+                                oldImage: oldImage, newImage: newImage, rect: .zero)
+        startDisplayLink()
+        needsDisplay = true
+    }
+
+    private func startDisplayLink() {
+        if displayLink == nil {
+            let link = displayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+    }
+
     private func startTransition(from oldRoot: FileNode, to newRoot: FileNode, oldItems: [TreemapItem],
                                  oldImage: CGImage, newImage: CGImage) {
         var rect: CGRect?
@@ -198,13 +227,9 @@ final class TreemapNSView: NSView {
             }
         }
         guard let rect, rect.width > 1, rect.height > 1 else { return }
-        transition = Transition(start: CACurrentMediaTime(), duration: 0.32, zoomIn: zoomIn,
+        transition = Transition(start: CACurrentMediaTime(), duration: 0.32, kind: zoomIn ? .zoomIn : .zoomOut,
                                 oldImage: oldImage, newImage: newImage, rect: rect)
-        if displayLink == nil {
-            let link = displayLink(target: self, selector: #selector(tick))
-            link.add(to: .main, forMode: .common)
-            displayLink = link
-        }
+        startDisplayLink()
         needsDisplay = true
     }
 
@@ -226,7 +251,10 @@ final class TreemapNSView: NSView {
         let raw = min(1, max(0, (CACurrentMediaTime() - tr.start) / tr.duration))
         let t = CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
         let b = CGRect(origin: .zero, size: layoutSize)
-        if tr.zoomIn {
+        if tr.kind == .crossfade {
+            drawImage(tr.newImage, in: b, ctx: ctx)
+            drawImage(tr.oldImage, in: b, ctx: ctx, alpha: 1 - t)
+        } else if tr.kind == .zoomIn {
             let frame = lerp(tr.rect, b, t)
             drawImage(tr.oldImage, in: mapRect(b, from: tr.rect, to: frame), ctx: ctx)
             drawImage(tr.newImage, in: frame, ctx: ctx, alpha: min(1, t * 1.6))
@@ -271,7 +299,7 @@ final class TreemapNSView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        setHover(transition == nil ? itemIndex(at: p) : nil, at: p)
+        setHover(isZooming ? nil : itemIndex(at: p), at: p)
     }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
@@ -303,7 +331,7 @@ final class TreemapNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard transition == nil else { return }
+        guard !isZooming else { return }
         let p = convert(event.locationInWindow, from: nil)
         let idx = itemIndex(at: p)
         if event.clickCount == 2, let idx {
@@ -314,7 +342,7 @@ final class TreemapNSView: NSView {
             case .file:
                 onSelect?(item.node)
                 toggleQuickLook()
-            case .freeSpace: break
+            case .freeSpace, .unscanned: break
             }
             return
         }
@@ -348,7 +376,7 @@ final class TreemapNSView: NSView {
         switch item.kind {
         case .file, .directory: item.node
         case .aggregate: item.node === root ? nil : item.node
-        case .freeSpace: nil
+        case .freeSpace, .unscanned: nil
         }
     }
 
@@ -368,7 +396,7 @@ final class TreemapNSView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         guard let idx = itemIndex(at: p) else { return nil }
         let item = items[idx]
-        guard item.kind != .freeSpace else { return nil }
+        guard item.kind != .freeSpace && item.kind != .unscanned else { return nil }
         let node = item.node
         onSelect?(node)
 
@@ -394,7 +422,7 @@ final class TreemapNSView: NSView {
         add("Show in Finder", .reveal, symbol: "folder")
         menu.addItem(.separator())
         add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: node.isDirectory && node !== root)
-        add("Rescan", .rescan, symbol: "arrow.clockwise")
+        add("Rescan", .rescan, symbol: "arrow.clockwise", enabled: !isScanning || node.isRoot)
         add("Ignore", .ignore, symbol: "eye.slash", enabled: node !== root)
         menu.addItem(.separator())
         add("Copy Path", .copyPath, symbol: "doc.on.doc")

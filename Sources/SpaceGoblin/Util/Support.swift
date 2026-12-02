@@ -30,6 +30,17 @@ enum Fmt {
         return f
     }()
 
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        return f
+    }()
+
+    /// "2 minutes ago", or "just now" within the last 10 seconds.
+    static func relative(_ d: Date) -> String {
+        Date().timeIntervalSince(d) < 10 ? "just now" : relativeFormatter.localizedString(for: d, relativeTo: Date())
+    }
+
     static func size(_ bytes: Int64) -> String { byteFormatter.string(fromByteCount: bytes) }
     static func count(_ n: Int) -> String { numberFormatter.string(from: NSNumber(value: n)) ?? "\(n)" }
     static func date(_ d: Date) -> String { dateFormatter.string(from: d) }

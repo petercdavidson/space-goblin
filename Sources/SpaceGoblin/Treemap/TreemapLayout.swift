@@ -8,6 +8,8 @@ struct TreemapItem {
         /// Many items too small to draw individually, lumped together.
         case aggregate
         case freeSpace
+        /// The part of a disk a live scan hasn't reached yet.
+        case unscanned
     }
 
     let kind: Kind
@@ -90,8 +92,9 @@ enum TreemapLayout {
 
             let child = kids[i]
             switch child.kind {
-            case .freeSpace:
-                var item = TreemapItem(kind: .freeSpace, node: child, rect: r, depth: depth, colorIndex: ci, category: .other)
+            case .freeSpace, .unscanned:
+                var item = TreemapItem(kind: child.kind == .freeSpace ? .freeSpace : .unscanned, node: child, rect: r,
+                                       depth: depth, colorIndex: ci, category: .other)
                 item.parent = parent
                 items.append(item)
             case .file:

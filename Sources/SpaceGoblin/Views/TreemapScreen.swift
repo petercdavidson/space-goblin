@@ -9,12 +9,41 @@ struct TreemapScreen: View {
         self.model = model
     }
 
+    private struct SessionState: Equatable {
+        let id: UUID?
+        let state: ScanSession.State?
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
-                                 selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom)
+                                 selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom,
+                                 scanning: model.isScanning)
                 .overlay { HoverOverlay(model: model) }
+                .overlay {
+                    if let s = model.session, s.isScanning, (model.focus ?? s.root).displaySize == 0 {
+                        ScanPlaceholder(session: s)
+                    }
+                }
+            if let s = model.session, s.isScanning {
+                ScanProgressBar(model: model, session: s)
+            }
             StatusBar(model: model)
+        }
+        .onChange(of: model.treeVersion) { model.sessionDidRefresh() }
+        .onChange(of: SessionState(id: model.session?.id, state: model.session?.state)) { old, new in
+            guard old.id == new.id, old.state == .scanning, let s = model.session else { return }
+            switch new.state {
+            case .done:
+                model.sessionDidRefresh()
+                if let r = s.result {
+                    model.showToast("Scan complete: \(Fmt.size(r.root.size)) in \(Fmt.duration(r.duration))", systemImage: "checkmark.circle")
+                }
+            case .failed:
+                model.close(s)
+                model.showAlert("Couldn’t scan “\(Fmt.abbreviate(s.path))”", "The folder may no longer exist or you may not have permission to read it.")
+            default: break
+            }
         }
     }
 }
@@ -26,6 +55,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     let selection: FileNode?
     let colorMode: ColorMode
     let animate: Bool
+    let scanning: Bool
 
     func makeNSView(context: Context) -> TreemapNSView {
         let v = TreemapNSView(frame: .zero)
@@ -42,7 +72,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ v: TreemapNSView, context: Context) {
-        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate)
+        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate, scanning: scanning)
     }
 }
 
@@ -52,6 +82,8 @@ struct BreadcrumbBar: View {
     let model: WindowModel
 
     var body: some View {
+        // Sizes live on FileNodes, which SwiftUI can't observe; reading treeVersion redraws on refresh.
+        let _ = model.treeVersion
         let chain = model.focus?.ancestry ?? []
         let collapsed = chain.count > 5
         let visible: [FileNode] = collapsed ? [chain[0]] + chain.suffix(3) : chain
@@ -139,9 +171,9 @@ struct OptionsMenu: View {
             Toggle("Animate Zooming", isOn: $prefs.animateZoom)
             Divider()
             Button("Zoom Out") { model.zoomOut() }.disabled(!model.canZoomOut)
-            Button("Go to Top") { if let r = model.result?.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
+            Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
             Divider()
-            Button("Rescan") { model.rescanAll() }
+            Button(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }
             Button("Show in Finder") { model.performOnSelection(.reveal) }
             Divider()
             Button("Full Disk Access…") { Permissions.openFullDiskAccessSettings() }
@@ -253,7 +285,7 @@ struct HoverCard: View {
                         Text(Fmt.date(item.node.modifiedDate))
                     }
                 }
-                if item.kind != .freeSpace {
+                if item.kind != .freeSpace && item.kind != .unscanned {
                     GridRow(alignment: .top) {
                         label("Full Path")
                         Text(item.node.path)
@@ -265,7 +297,7 @@ struct HoverCard: View {
                 }
             }
             .font(.callout)
-            if item.kind != .aggregate && item.kind != .freeSpace {
+            if item.kind == .directory || item.kind == .file {
                 badges
             }
         }
@@ -278,8 +310,9 @@ struct HoverCard: View {
 
     @ViewBuilder private var badges: some View {
         let f = item.node.flags
-        if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) {
+        if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) || f.contains(.scanning) {
             HStack(spacing: 6) {
+                if f.contains(.scanning) { badge("Still scanning", "hourglass", .tint) }
                 if f.contains(.unreadable) { badge("No access", "lock.fill", .orange) }
                 else if f.contains(.restricted) { badge("Owned by another user", "lock", .secondary) }
                 if f.contains(.hidden) { badge("Hidden", "eye.slash", .secondary) }
@@ -304,6 +337,8 @@ struct HoverCard: View {
         switch item.kind {
         case .freeSpace:
             Image(systemName: "internaldrive").font(.system(size: 24)).foregroundStyle(.secondary)
+        case .unscanned:
+            Image(systemName: "hourglass").font(.system(size: 22)).foregroundStyle(.secondary)
         case .aggregate:
             Image(systemName: "square.grid.3x3.fill").font(.system(size: 22)).foregroundStyle(Palette.base(item.colorIndex).color)
         default:
@@ -315,6 +350,7 @@ struct HoverCard: View {
         switch item.kind {
         case .aggregate: "\(Fmt.count(item.aggregateCount)) smaller items"
         case .freeSpace: "Free Space"
+        case .unscanned: "Not scanned yet"
         default: item.node.displayName
         }
     }
@@ -323,6 +359,7 @@ struct HoverCard: View {
         switch item.kind {
         case .aggregate: "in \(item.node.displayName)"
         case .freeSpace: "Available on \(item.node.root.displayName)"
+        case .unscanned: "In use, not reached by the scan yet"
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
         case .file:
             Preferences.shared.colorMode == .fileType ? item.category.title : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")
@@ -336,9 +373,10 @@ struct StatusBar: View {
     let model: WindowModel
 
     var body: some View {
+        let _ = model.treeVersion  // see BreadcrumbBar
         HStack(spacing: 12) {
             if let focus = model.focus {
-                Text("\(Fmt.size(focus.usedDisplaySize)) · \(Fmt.count(focus.fileCount)) files")
+                Text("\(Fmt.size(focus.usedDisplaySize)) · \(Fmt.count(focus.fileCount)) files\(focus.flags.contains(.scanning) ? " so far" : "")")
                     .monospacedDigit()
             }
             if let r = model.result {
