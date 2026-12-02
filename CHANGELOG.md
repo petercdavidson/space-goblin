@@ -7,6 +7,14 @@ and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.5.0 (build 8) — 2026-12-02
+
+- **Grayed out while scanning.** The live map is drawn desaturated and slightly dimmed until the
+  scan is complete, then fades back to full color, so it's clear the picture isn't final yet.
+  Hover highlights stay at full strength.
+- New developer flag: `--snapshot <folder> <out.png> [--scanning]` renders a folder's treemap to
+  a PNG offscreen, for checking visuals without the UI.
+
 ## 2.4.1 (build 7) — 2026-12-02
 
 - **Fix:** `build.sh` could produce an app whose executable still carried the previous version

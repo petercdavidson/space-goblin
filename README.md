@@ -68,8 +68,8 @@ counts folders macOS refused to let it read.
   - **Live Map** (default): the treemap laid out from everything read so far, refreshing about
     every ¾ s with a quick crossfade. It shifts as the scan goes and ends up as the final map.
     Folders sit to the upper left; free space and, on disk scans, a dotted **Still scanning**
-    block sit in the lower right. It's look-only until the scan finishes: hover works, but
-    clicking and zooming wait so nothing moves out from under you.
+    block sit in the lower right. It's grayed out and look-only until the scan finishes: hover
+    works, but clicking and zooming wait so nothing moves out from under you.
   - **Progress**: a progress bar with files, folders, size, elapsed time and the current path.
   Switch mid-scan with **Show Progress** / **Show Live Map**.
 - A progress strip under the live map shows files, size, elapsed time, % (for disks), and the
@@ -96,4 +96,5 @@ BIN="$(swift build -c release --show-bin-path)/SpaceGoblin"
 "$BIN" --selftest /path/to/scratch/folder     # exercises live scans, sessions, zoom/rescan/ignore/layout (read-only)
 SG_TRACE=1 "$BIN" --selftest /Applications     # …and prints the cost of each live-scan refresh
 open "build/Space Goblin.app" --args --scan ~/Downloads --focus ~/Downloads/Old
+"$BIN" --snapshot /Applications/Utilities out.png --scanning   # render the map to a PNG
 ```

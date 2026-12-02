@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Command-line scan for testing the scanner and layout without the UI.
 enum Benchmark {
@@ -27,6 +27,33 @@ enum Benchmark {
         for c in r.root.children.prefix(8) {
             print("  \(ByteCountFormatter.string(fromByteCount: c.displaySize, countStyle: .file).padding(toLength: 10, withPad: " ", startingAt: 0)) \(c.name)")
         }
+        exit(0)
+    }
+}
+
+/// `SpaceGoblin --snapshot <folder> <out.png> [--scanning]`: renders the treemap of a folder to a
+/// PNG offscreen (as it looks mid-scan with `--scanning`), for checking visuals without the UI.
+/// Writes only the PNG you name; never touches the scanned folder.
+@MainActor
+enum Snapshot {
+    static func run(path: String, out: String, scanning: Bool) -> Never {
+        let scanner = Scanner(path: path, filter: Preferences.shared.filter)
+        let sem = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: ScanResult?
+        Task.detached {
+            result = await scanner.scan()
+            sem.signal()
+        }
+        sem.wait()
+        guard let r = result else { print("scan failed"); exit(1) }
+        let view = TreemapNSView(frame: CGRect(x: 0, y: 0, width: 1200, height: 760))
+        view.update(root: r.root, version: 1, selection: nil, colorMode: Preferences.shared.colorMode,
+                    animate: false, scanning: scanning, scanEstimate: nil)
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
+        do { try png.write(to: URL(fileURLWithPath: out)) } catch { print(error); exit(1) }
+        print("wrote \(out)")
         exit(0)
     }
 }
