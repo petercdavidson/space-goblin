@@ -134,9 +134,6 @@ struct AppCommands: Commands {
             Button("Ignore Selection") { if let s = model?.selection { model?.ignore(s) } }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(!inTreemap || model?.selection == nil)
-            Button("Move to Trash") { if let s = model?.selection { model?.perform(.trash, on: s) } }
-                .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(!inTreemap || model?.selection == nil || model?.selection?.isRoot == true)
         }
     }
 }

@@ -369,6 +369,7 @@ struct StatusBar: View {
                 Text("Double-click to zoom in · Esc to zoom out · Space for Quick Look")
                     .foregroundStyle(.tertiary)
             }
+            VersionLabel()
         }
         .font(.caption)
         .lineLimit(1)

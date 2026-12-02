@@ -1,7 +1,7 @@
 import AppKit
 
-/// `SpaceGoblin --selftest <folder>`: exercises the model's tree-mutating actions on a
-/// scratch folder (it WILL trash and create files there) and checks size invariants.
+/// `SpaceGoblin --selftest <folder>`: exercises zoom, rescan, ignore and layout on a folder
+/// and checks size invariants. Read-only: it never touches anything on disk.
 @MainActor
 enum SelfTest {
     static func run(path: String) {
@@ -32,36 +32,15 @@ enum SelfTest {
                 m.zoomOut(); check(m.focus === root && m.selection === d, "zoom out selects previous")
             }
 
-            // Compress a folder, then the zip should appear in the tree.
-            if let d = dirs.first(where: { !$0.flags.contains(.hidden) }) {
-                let before = root.size
-                m.compress(d)
-                for _ in 0..<100 where root.size == before { await wait(0.1) }
-                check(root.size > before, "compress adds zip to tree")
-                check(root.children.contains { $0.name.hasSuffix(".zip") && $0.name.hasPrefix(d.name) }, "zip node present")
-                check(consistent(root), "consistent after compress")
-            }
-
-            // Rescan a subfolder after changing it on disk.
+            // Rescanning an unchanged subfolder should leave the tree as it was.
             if let d = dirs.first(where: { $0.name == "Projects" }) ?? dirs.first {
-                let extra = d.path + "/selftest-extra.bin"
-                FileManager.default.createFile(atPath: extra, contents: Data(count: 3_000_000))
-                let before = root.size
+                let path = d.path
+                let (size, files) = (root.size, root.fileCount)
                 m.rescan(d)
-                for _ in 0..<100 where root.size == before { await wait(0.1) }
-                check(root.size >= before + 3_000_000, "rescan picks up new file")
-                check(root.descendant(atPath: extra) != nil, "rescanned node findable by path")
+                for _ in 0..<100 where root.descendant(atPath: path) === d { await wait(0.1) }
+                check(root.descendant(atPath: path) !== d, "rescan replaces node")
+                check(root.size == size && root.fileCount == files, "rescan keeps totals")
                 check(consistent(root), "consistent after rescan")
-
-                // Trash the file we just made.
-                if let n = root.descendant(atPath: extra) {
-                    let b2 = root.size
-                    m.trash(n)
-                    for _ in 0..<100 where root.size == b2 { await wait(0.1) }
-                    check(root.size == b2 - n.size, "trash removes size")
-                    check(!FileManager.default.fileExists(atPath: extra), "file gone from disk")
-                    check(consistent(root), "consistent after trash")
-                }
             }
 
             // Ignore + filters.

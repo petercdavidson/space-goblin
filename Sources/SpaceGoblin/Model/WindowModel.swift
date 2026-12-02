@@ -193,16 +193,13 @@ final class WindowModel {
             selection = node
             treemapView?.toggleQuickLook(forceOpen: true)
         case .reveal: NSWorkspace.shared.activateFileViewerSelecting([node.url])
-        case .open: NSWorkspace.shared.open(node.url)
         case .zoomIn: zoom(into: node)
         case .rescan: rescan(node)
         case .ignore: ignore(node)
-        case .compress: compress(node)
         case .copyPath:
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(node.path, forType: .string)
             showToast("Copied path", systemImage: "doc.on.doc")
-        case .trash: confirmTrash(node)
         }
     }
 
@@ -258,105 +255,6 @@ final class WindowModel {
             c.size += size
             c.fileCount += files
             n = c.parent
-        }
-    }
-
-    private func remove(_ node: FileNode) {
-        guard let parent = node.parent else { return }
-        parent.children.removeAll { $0 === node }
-        adjust(from: parent, size: -node.size, files: -node.fileCount)
-        if let f = focus, f.isSelfOrDescendant(of: node) { focus = parent }
-        if let s = selection, s.isSelfOrDescendant(of: node) { selection = nil }
-        applyFilters()
-    }
-
-    private func confirmTrash(_ node: FileNode) {
-        guard !node.isRoot else { return }
-        let alert = NSAlert()
-        alert.messageText = "Move “\(node.displayName)” to the Trash?"
-        var info = "\(Fmt.size(node.size)) will be moved to the Trash."
-        if node.isDirectory { info = "This folder contains \(Fmt.count(node.fileCount)) files (\(Fmt.size(node.size)))." }
-        alert.informativeText = info
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Move to Trash")
-        alert.addButton(withTitle: "Cancel")
-        alert.icon = Icons.icon(forPath: node.path)
-        let handler: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            Task { @MainActor in self?.trash(node) }
-        }
-        if let window = treemapView?.window ?? NSApp.keyWindow {
-            alert.beginSheetModal(for: window, completionHandler: handler)
-        } else {
-            handler(alert.runModal())
-        }
-    }
-
-    func trash(_ node: FileNode) {
-        let url = node.url
-        let name = node.displayName
-        let size = node.size
-        Task { [weak self] in
-            let error: Error? = await Task.detached {
-                do {
-                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                    return nil
-                } catch {
-                    return error
-                }
-            }.value
-            guard let self else { return }
-            if let error {
-                self.showAlert("Couldn’t move “\(name)” to the Trash", error.localizedDescription)
-            } else {
-                self.remove(node)
-                self.showToast("Moved “\(name)” to the Trash — freed \(Fmt.size(size))", systemImage: "trash")
-            }
-        }
-    }
-
-    func compress(_ node: FileNode) {
-        let src = node.path
-        let dir = (src as NSString).deletingLastPathComponent
-        let base = (src as NSString).lastPathComponent
-        var dest = (dir as NSString).appendingPathComponent(base + ".zip")
-        var n = 2
-        while FileManager.default.fileExists(atPath: dest) {
-            dest = (dir as NSString).appendingPathComponent("\(base) \(n).zip")
-            n += 1
-        }
-        let destination = dest
-        showToast("Compressing “\(base)”…", systemImage: "archivebox", busy: true)
-        Task { [weak self] in
-            let status: Int32 = await Task.detached {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                p.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", src, destination]
-                do {
-                    try p.run()
-                    p.waitUntilExit()
-                    return p.terminationStatus
-                } catch {
-                    return -1
-                }
-            }.value
-            guard let self else { return }
-            guard status == 0 else {
-                self.showAlert("Couldn’t compress “\(base)”", "ditto exited with status \(status).")
-                return
-            }
-            var st = stat()
-            if lstat(destination, &st) == 0, let parent = self.result?.root.descendant(atPath: dir), parent.isDirectory {
-                let zip = FileNode(name: (destination as NSString).lastPathComponent, kind: .file,
-                                   size: Int64(st.st_blocks) * 512, modified: TimeInterval(st.st_mtimespec.tv_sec))
-                zip.parent = parent
-                parent.children.append(zip)
-                self.adjust(from: parent, size: zip.size, files: 1)
-                self.applyFilters()
-                self.showToast("Created “\(zip.name)” (\(Fmt.size(zip.size)))", systemImage: "checkmark.circle")
-            } else {
-                self.showToast("Created “\((destination as NSString).lastPathComponent)”", systemImage: "checkmark.circle")
-            }
         }
     }
 

@@ -3,7 +3,8 @@
 A native macOS disk-space visualizer. Scan a disk or folder and explore it as a nested,
 zoomable treemap: every rectangle's area is proportional to how much space it takes.
 
-Rebuilt from scratch in Swift / SwiftUI + AppKit (macOS 15 or later).
+Rebuilt from scratch in Swift / SwiftUI + AppKit (macOS 15 or later). The current version is
+shown in a bottom corner of the app; see [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Build & run
 
@@ -46,8 +47,9 @@ counts folders macOS refused to let it read.
   and Zoom Out buttons.
 - **Zoom in** by double-clicking a folder, pressing Return, ⌘↓, or pinching out. **Zoom out**
   with Esc, ⌘↑, pinching in, or the mouse back button. Zooming is animated.
-- **Right-click menu**: Quick Look, Show in Finder, Open, Zoom In, Rescan, Ignore, Compress
-  (creates a .zip next to the item), Copy Path, and Move to Trash (asks for confirmation).
+- **Right-click menu**: Quick Look, Show in Finder, Zoom In, Rescan, Ignore, and Copy Path.
+- **Read-only by design**: Space Goblin never creates, modifies, moves, or deletes files, or
+  changes their metadata. Use Show in Finder to act on what you find.
 - **Space** toggles Quick Look for the selection.
 - **Options (gear) menu**: color by Folder or by File Type (with a legend of totals per type),
   hover info on/off, animation on/off, Rescan, Show in Finder.
@@ -78,6 +80,6 @@ scripts/make_icon.swift   draws the app icon (build.sh turns it into AppIcon.icn
 ```bash
 BIN="$(swift build -c release --show-bin-path)/SpaceGoblin"
 "$BIN" --bench /Applications                  # scan + print stats, no UI
-"$BIN" --selftest /path/to/scratch/folder     # exercises compress/rescan/trash/ignore (modifies that folder!)
+"$BIN" --selftest /path/to/scratch/folder     # exercises zoom/rescan/ignore/layout (read-only)
 open "build/Space Goblin.app" --args --scan ~/Downloads --focus ~/Downloads/Old
 ```

@@ -1,0 +1,23 @@
+# Changelog
+
+Every change to Space Goblin gets a new version. The version is set in `Resources/Info.plist`
+and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
+
+- **Version** (`CFBundleShortVersionString`): `MAJOR.MINOR.PATCH`. Bump MINOR for new features
+  or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
+- **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
+
+## 2.1 (build 2) — 2026-12-02
+
+- **Read-only.** Space Goblin no longer creates, modifies, moves, or deletes files, or changes
+  their metadata. Removed **Compress**, **Move to Trash** (and its ⌘⌫ shortcut), and **Open**
+  (opening a file records a "last opened" date on it). Use **Show in Finder** to act on files.
+- `--selftest` is now read-only too.
+- The version is shown in a bottom corner of every screen (bottom-left on Home, end of the status bar on the treemap).
+- Builds are copied to the Dropbox "My Scripts and Utilities" folder.
+
+## 2.0 (build 1) — 2026-11-26
+
+- Rebuilt from scratch as a native macOS app (SwiftUI + AppKit): Home screen with disks,
+  locations and recent scans; multi-threaded scanner; zoomable squarified treemap with hover
+  info, breadcrumbs, and ignore filters.

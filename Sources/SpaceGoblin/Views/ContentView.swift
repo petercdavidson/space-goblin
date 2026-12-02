@@ -22,6 +22,10 @@ struct ContentView: View {
         .onChange(of: PendingScans.shared.paths, initial: true) {
             if let next = PendingScans.shared.take() { model.startScan(path: next.path, restoreFocusPath: next.focus) }
         }
+        .overlay(alignment: .bottomLeading) {
+            // On the treemap screen the version sits at the end of the status bar instead.
+            if model.screen != .treemap { VersionLabel().padding(.horizontal, 12).padding(.vertical, 8) }
+        }
         .overlay(alignment: .bottom) { ToastView(toast: model.toast) }
         .overlay {
             if dropTargeted {
@@ -77,6 +81,24 @@ struct ContentView: View {
                 Button { model.goHome() } label: { Label("Home", systemImage: "house") }
             }
         }
+    }
+}
+
+/// The app version (from Info.plist), shown small and faint in a corner of every screen.
+struct VersionLabel: View {
+    static let text: String = {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String
+        return "v\(short)" + (build.map { " (\($0))" } ?? "")
+    }()
+
+    var body: some View {
+        Text(Self.text)
+            .font(.caption2)
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .help("Space Goblin \(Self.text)")
     }
 }
 

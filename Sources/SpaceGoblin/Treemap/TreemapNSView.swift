@@ -1,8 +1,10 @@
 import AppKit
 import Quartz
 
+/// Space Goblin is read-only: no action here may create, modify, move, or delete files,
+/// or change their metadata (including "last opened" dates). Leave that to the Finder.
 enum TreemapAction: Int {
-    case quickLook, reveal, open, zoomIn, rescan, ignore, compress, copyPath, trash
+    case quickLook, reveal, zoomIn, rescan, ignore, copyPath
 }
 
 final class TreemapNSView: NSView {
@@ -390,16 +392,12 @@ final class TreemapNSView: NSView {
         }
         add("Quick Look", .quickLook, symbol: "eye")
         add("Show in Finder", .reveal, symbol: "folder")
-        add("Open", .open, symbol: "arrow.up.forward.app")
         menu.addItem(.separator())
         add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: node.isDirectory && node !== root)
         add("Rescan", .rescan, symbol: "arrow.clockwise")
         add("Ignore", .ignore, symbol: "eye.slash", enabled: node !== root)
         menu.addItem(.separator())
-        add(node.isDirectory ? "Compress Folder" : "Compress File", .compress, symbol: "archivebox")
         add("Copy Path", .copyPath, symbol: "doc.on.doc")
-        menu.addItem(.separator())
-        add("Move to Trash", .trash, symbol: "trash", enabled: node !== root)
         return menu
     }
 
