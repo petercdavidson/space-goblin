@@ -278,6 +278,7 @@ final class WindowModel {
         }
         if selection?.isSelfOrDescendant(of: old) == true { selection = nil }
         applyFilters(full: true)
+        session?.save()
     }
 
     private func adjust(from node: FileNode?, size: Int64, files: Int) {

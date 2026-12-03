@@ -44,9 +44,11 @@ the app from Dropbox don't need the certificate.
 - **Locations**: Home, Applications, Desktop, Documents, Downloads, Library, Movies, Music,
   Pictures, Public, iCloud Drive, and more; click to scan.
 - **New Scan**: pick any folder (⌘O), or drop a folder on the window or Dock icon.
-- **Scans**: every scan you've run this session, with live progress for ones still running.
-  Scans keep going in the background when you return Home (several can run at once), and
-  results stay loaded until you quit, rescan that location, or close the card (✕ on hover).
+- **Scans**: every scan from the last 24 hours, with live progress for ones still running.
+  Scans keep going in the background when you return Home (several can run at once). Finished
+  results are saved (in Space Goblin's own Caches folder) and kept for 24 hours, even across
+  quits, unless you rescan that location or close the card (✕ on hover). Quitting while a scan
+  is running asks first.
   Disks, locations, and recents with loaded results show a "Results ready" / "Scanning" badge
   and open those results instead of scanning again; use Rescan (⌘R) for a fresh scan.
 - **Recent Scans**: path, last-scan date, and size. Double-click (or select → Open/Scan) to open.

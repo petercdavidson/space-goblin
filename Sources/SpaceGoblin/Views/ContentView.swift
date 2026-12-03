@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @State private var model = WindowModel()
     @State private var dropTargeted = false
+    @Environment(\.openWindow) private var openWindow
     private var prefs = Preferences.shared
 
     var body: some View {
@@ -17,6 +18,8 @@ struct ContentView: View {
         .toolbar(removing: .title)
         .navigationTitle(model.title)
         .focusedSceneValue(\.windowModel, model)
+        .background(WindowHook())
+        .onAppear { WindowTabs.openWindow = openWindow }
         .onChange(of: prefs.filter) { model.applyFilters() }
         .onChange(of: PendingScans.shared.paths, initial: true) {
             if let next = PendingScans.shared.take() { model.open(path: next.path, restoreFocusPath: next.focus) }

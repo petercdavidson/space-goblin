@@ -1,0 +1,244 @@
+import CryptoKit
+import Foundation
+
+/// Finished scans saved in Space Goblin's own Caches folder, so their results are still there
+/// after a quit, for `ScanArchive.lifetime`. Nothing outside that folder is ever written.
+///
+/// Format (LZFSE-compressed): a header, then the tree depth-first. Each node is its kind, flags,
+/// name, size, modification time and (directories) child count. Directory sizes, file counts and
+/// filtering are recomputed on load.
+enum ScanArchive {
+    static let lifetime: TimeInterval = 24 * 60 * 60
+
+    private static let magic: UInt32 = 0x5347_5343  // "SGSC"
+    private static let formatVersion: UInt8 = 1
+
+    /// Off for the developer flags (--selftest, --bench, --snapshot), so they start clean and
+    /// leave the saved scans alone.
+    static let enabled: Bool = {
+        let args = CommandLine.arguments
+        return !["--selftest", "--bench", "--snapshot", "--snapshot-strip"].contains { args.contains($0) }
+    }()
+
+    static var directory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.spacegoblin.SpaceGoblin", isDirectory: true)
+            .appendingPathComponent("Scans", isDirectory: true)
+    }
+
+    static func fileURL(for path: String) -> URL {
+        let hash = SHA256.hash(data: Data(path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent(hash + ".sgscan")
+    }
+
+    struct Loaded: @unchecked Sendable {
+        let path: String
+        let root: FileNode
+        let isVolume: Bool
+        let fileCount: Int
+        let dirCount: Int
+        let unreadableCount: Int
+        let unreadable: [UnreadableFolder]
+        let duration: TimeInterval
+        let date: Date
+    }
+
+    // MARK: Saving
+
+    /// Encodes the finished result on the calling (main) thread, then compresses and writes it
+    /// in the background.
+    @MainActor
+    static func save(_ r: ScanResult) {
+        guard enabled else { return }
+        let bytes = encode(r)
+        let url = fileURL(for: r.rootPath)
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let data = try (Data(bytes) as NSData).compressed(using: .lzfse) as Data
+                try data.write(to: url, options: .atomic)
+            } catch {
+                NSLog("Space Goblin: couldn’t save scan of %@: %@", r.rootPath, error.localizedDescription)
+            }
+        }
+    }
+
+    /// The uncompressed archive. Must run where nothing is changing the tree (the main thread).
+    @MainActor
+    static func encode(_ r: ScanResult) -> [UInt8] {
+        var w = Writer()
+        w.u32(magic)
+        w.u8(formatVersion)
+        w.string(r.rootPath)
+        w.u8(r.isVolume ? 1 : 0)
+        w.uint(r.fileCount)
+        w.uint(r.dirCount)
+        w.uint(r.unreadableCount)
+        w.uint(r.unreadable.count)
+        for u in r.unreadable {
+            w.string(u.path)
+            w.u8(UInt8(u.reason.rawValue))
+        }
+        w.f64(r.duration)
+        w.f64(r.date.timeIntervalSinceReferenceDate)
+        encode(r.root, into: &w)
+        return w.bytes
+    }
+
+    static func delete(path: String) {
+        guard enabled else { return }
+        try? FileManager.default.removeItem(at: fileURL(for: path))
+    }
+
+    private static func encode(_ n: FileNode, into w: inout Writer) {
+        w.u8(n.kind.rawValue)
+        w.u8(n.flags.subtracting([.excluded, .dirty, .scanning]).rawValue)
+        w.string(n.name)
+        w.uint(Int(max(0, n.size)))
+        w.int(Int64(n.modified))
+        if n.kind == .directory {
+            w.uint(n.children.count)
+            for c in n.children { encode(c, into: &w) }
+        }
+    }
+
+    // MARK: Loading
+
+    /// Saved scans younger than `lifetime`, newest first. Expired or unreadable ones are deleted.
+    /// Slow for big scans: call off the main thread.
+    static func loadAll() -> [Loaded] {
+        guard enabled else { return [] }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        var out: [Loaded] = []
+        for url in urls where url.pathExtension == "sgscan" {
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            guard Date().timeIntervalSince(modified) < lifetime,
+                  let l = try? load(url), Date().timeIntervalSince(l.date) < lifetime else {
+                try? fm.removeItem(at: url)
+                continue
+            }
+            out.append(l)
+        }
+        return out.sorted { $0.date > $1.date }
+    }
+
+    static func load(_ url: URL) throws -> Loaded {
+        let data = try (Data(contentsOf: url) as NSData).decompressed(using: .lzfse) as Data
+        return try decode(data)
+    }
+
+    static func decode(_ data: Data) throws -> Loaded {
+        try data.withUnsafeBytes { raw in
+            var r = Reader(bytes: raw.bindMemory(to: UInt8.self))
+            guard try r.u32() == magic, try r.u8() == formatVersion else { throw Reader.Failure() }
+            let path = try r.string()
+            let isVolume = try r.u8() != 0
+            let fileCount = try r.uint()
+            let dirCount = try r.uint()
+            let unreadableCount = try r.uint()
+            var unreadable: [UnreadableFolder] = []
+            for _ in 0..<min(try r.uint(), 100_000) {
+                let p = try r.string()
+                unreadable.append(UnreadableFolder(path: p, reason: .init(rawValue: Int(try r.u8())) ?? .other))
+            }
+            let duration = try r.f64()
+            let date = Date(timeIntervalSinceReferenceDate: try r.f64())
+            let root = try decodeNode(&r, parent: nil)
+            guard root.name == path else { throw Reader.Failure() }
+            return Loaded(path: path, root: root, isVolume: isVolume, fileCount: fileCount, dirCount: dirCount,
+                          unreadableCount: unreadableCount, unreadable: unreadable, duration: duration, date: date)
+        }
+    }
+
+    private static func decodeNode(_ r: inout Reader, parent: FileNode?) throws -> FileNode {
+        guard let kind = FileNode.Kind(rawValue: try r.u8()) else { throw Reader.Failure() }
+        let flags = FileNode.Flags(rawValue: try r.u8())
+        let name = try r.string()
+        let size = Int64(try r.uint())
+        let modified = TimeInterval(try r.int())
+        let n = FileNode(name: name, kind: kind, flags: flags, size: size, modified: modified)
+        n.parent = parent
+        if kind == .directory {
+            let count = try r.uint()
+            guard count <= r.remaining else { throw Reader.Failure() }  // each child takes bytes
+            n.children.reserveCapacity(count)
+            for _ in 0..<count { n.children.append(try decodeNode(&r, parent: n)) }
+        }
+        return n
+    }
+
+    // MARK: Byte helpers
+
+    private struct Writer {
+        var bytes: [UInt8] = []
+        init() { bytes.reserveCapacity(1 << 20) }
+        mutating func u8(_ v: UInt8) { bytes.append(v) }
+        mutating func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { bytes.append(contentsOf: $0) } }
+        mutating func f64(_ v: Double) { withUnsafeBytes(of: v.bitPattern.littleEndian) { bytes.append(contentsOf: $0) } }
+        mutating func varint(_ v: UInt64) {
+            var v = v
+            while v >= 0x80 { bytes.append(UInt8(truncatingIfNeeded: v) | 0x80); v >>= 7 }
+            bytes.append(UInt8(v))
+        }
+        mutating func uint(_ v: Int) { varint(UInt64(max(0, v))) }
+        /// Zigzag, so small negative numbers stay short.
+        mutating func int(_ v: Int64) { varint(UInt64(bitPattern: (v << 1) ^ (v >> 63))) }
+        mutating func string(_ s: String) {
+            var s = s
+            s.withUTF8 { u in
+                varint(UInt64(u.count))
+                bytes.append(contentsOf: u)
+            }
+        }
+    }
+
+    private struct Reader {
+        struct Failure: Error {}
+        let bytes: UnsafeBufferPointer<UInt8>
+        var i = 0
+        var remaining: Int { bytes.count - i }
+
+        mutating func u8() throws -> UInt8 {
+            guard i < bytes.count else { throw Failure() }
+            defer { i += 1 }
+            return bytes[i]
+        }
+        mutating func fixed<T: FixedWidthInteger>(_: T.Type) throws -> T {
+            let n = MemoryLayout<T>.size
+            guard remaining >= n else { throw Failure() }
+            var v: T = 0
+            for k in 0..<n { v |= T(bytes[i + k]) << (8 * k) }
+            i += n
+            return v
+        }
+        mutating func u32() throws -> UInt32 { try fixed(UInt32.self) }
+        mutating func f64() throws -> Double { Double(bitPattern: try fixed(UInt64.self)) }
+        mutating func varint() throws -> UInt64 {
+            var v: UInt64 = 0
+            var shift: UInt64 = 0
+            while true {
+                let b = try u8()
+                guard shift < 64 else { throw Failure() }
+                v |= UInt64(b & 0x7f) << shift
+                if b < 0x80 { return v }
+                shift += 7
+            }
+        }
+        mutating func uint() throws -> Int {
+            let v = try varint()
+            guard v <= UInt64(Int.max) else { throw Failure() }
+            return Int(v)
+        }
+        mutating func int() throws -> Int64 {
+            let v = try varint()
+            return Int64(bitPattern: v >> 1) ^ -Int64(bitPattern: v & 1)
+        }
+        mutating func string() throws -> String {
+            let n = try uint()
+            guard remaining >= n else { throw Failure() }
+            defer { i += n }
+            return String(decoding: UnsafeBufferPointer<UInt8>(rebasing: bytes[i..<i + n]), as: UTF8.self)
+        }
+    }
+}

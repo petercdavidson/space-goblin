@@ -142,6 +142,35 @@ enum SelfTest {
             } else {
                 print("  (scan finished before a folder could be ignored mid-scan)")
             }
+            // Saved results come back the same (ScanArchive is off during the self-test, so this
+            // only encodes and decodes in memory).
+            if let r = m.result {
+                // By path, since items of equal size can sort either way.
+                func shape(_ root: FileNode) -> [String] {
+                    var out: [String] = []
+                    func walk(_ n: FileNode, _ path: String) {
+                        out.append("\(path)|\(n.kind)|\(n.size)|\(n.fileCount)|\(Int(n.modified))|\(n.children.count)")
+                        for c in n.children { walk(c, path + "/" + c.name) }
+                    }
+                    walk(root, root.name)
+                    return out.sorted()
+                }
+                let t0 = CFAbsoluteTimeGetCurrent()
+                let bytes = ScanArchive.encode(r)
+                let t1 = CFAbsoluteTimeGetCurrent()
+                if let l = try? ScanArchive.decode(Data(bytes)) {
+                    let t2 = CFAbsoluteTimeGetCurrent()
+                    let restored = ScanSession(restoring: l)
+                    print(String(format: "  (archive: %.1f MB, encode %.0fms, decode %.0fms)",
+                                 Double(bytes.count) / 1e6, (t1 - t0) * 1000, (t2 - t1) * 1000))
+                    check(shape(restored.root) == shape(r.root) && consistent(restored.root)
+                          && restored.result?.date == r.date && restored.result?.fileCount == r.fileCount,
+                          "saved results restore identically")
+                } else {
+                    check(false, "saved results decode")
+                }
+            }
+
             // Free space / still scanning go last, which squarify puts in the bottom-right corner.
             let box = CGRect(x: 0, y: 0, width: 1200, height: 800)
             let rects = TreemapLayout.squarify([300, 120, 80, 50, 20, 260, 100], in: box)

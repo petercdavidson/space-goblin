@@ -54,9 +54,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Needed when launched as a bare executable (e.g. `swift run`).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        // AppKit adds Show Tab Bar, Show All Tabs and Enter Full Screen to a View menu, which keeps
+        // SwiftUI's otherwise-empty View menu around (and SwiftUI rebuilds the menu bar now and
+        // then), so take it out whenever it shows up. Tabs are handled by right-clicking the top
+        // of the window instead.
+        NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { _ in
+            if let menu = NSApp.mainMenu, let view = menu.item(withTitle: "View") { menu.removeItem(view) }
+        }
+        MainActor.assumeIsolated {
+            WindowTabs.installTitlebarMenu()
+            _ = ScanStore.shared  // starts restoring saved results right away
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Asks first when quitting would stop a running scan.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let running = ScanStore.shared.sessions.filter(\.isScanning)
+            guard !running.isEmpty else { return .terminateNow }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            if running.count == 1 {
+                alert.messageText = "Quit while “\(running[0].displayName)” is still scanning?"
+                alert.informativeText = "The scan will stop and its progress will be lost. Finished results are kept for 24 hours."
+            } else {
+                alert.messageText = "Quit while \(running.count) scans are still running?"
+                alert.informativeText = "The scans will stop and their progress will be lost. Finished results are kept for 24 hours."
+            }
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        }
+    }
+
+    /// The tab bar's + button.
+    @objc func newWindowForTab(_ sender: Any?) {
+        MainActor.assumeIsolated { WindowTabs.newTab() }
+    }
 
     /// Folders dropped on the Dock icon or opened with "Open With".
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -113,8 +149,13 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .undoRedo) {}
         CommandGroup(replacing: .pasteboard) {}
         CommandGroup(replacing: .textEditing) {}
+        // No View menu (see AppDelegate): there's no toolbar or sidebar to show or hide.
+        CommandGroup(replacing: .toolbar) {}
+        CommandGroup(replacing: .sidebar) {}
 
         CommandGroup(after: .newItem) {
+            Button("New Tab") { WindowTabs.newTab() }
+                .keyboardShortcut("t")
             Button("Scan Folder…") { model?.chooseFolderToScan() }
                 .keyboardShortcut("o")
                 .disabled(model == nil)

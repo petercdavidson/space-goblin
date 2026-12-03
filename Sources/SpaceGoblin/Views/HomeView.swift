@@ -93,7 +93,7 @@ struct HomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.25)))
     }
 
-    /// Running scans and kept results, kept until the app quits.
+    /// Running scans and kept results (for 24 hours, across quits).
     private var scansSection: some View {
         section("Scans", systemImage: "square.stack.3d.up") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
@@ -104,7 +104,7 @@ struct HomeView: View {
                                 close: { model.close(s) })
                 }
             }
-            Text("Scans keep running in the background, and results stay here until you quit Space Goblin.")
+            Text("Scans keep running in the background, and results stay here for 24 hours.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -444,7 +444,9 @@ struct RecentRow: View {
     }
 
     private var displayPath: String {
-        if item.path == "/" { return FileManager.default.displayName(atPath: "/") }
+        // Disks and the home folder by name ("Macintosh HD", your user name); other folders as
+        // a path, with ~ for the home folder ("~/Developer").
+        if item.path == "/" || item.path == NSHomeDirectory() { return FileManager.default.displayName(atPath: item.path) }
         if item.path.hasPrefix("/Volumes/"), item.path.split(separator: "/").count == 2 {
             return FileManager.default.displayName(atPath: item.path)
         }

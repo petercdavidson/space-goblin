@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// One scanned location: a live scan while it runs, then its results, kept in memory until the
-/// app quits, the location is rescanned, or the user closes it. Shared by all windows.
+/// One scanned location: a live scan while it runs, then its results, kept (and saved to disk,
+/// see `ScanArchive`) for 24 hours, until the location is rescanned, or until the user closes
+/// it. Shared by all windows.
 ///
 /// While scanning, the tree grows on the main thread: every refresh takes the directory reads
 /// the scanner's workers have finished, attaches them, and recomputes sizes for just the parts
@@ -40,7 +41,8 @@ final class ScanSession: Identifiable {
     }
 
     @ObservationIgnored var onFinish: ((ScanSession) -> Void)?
-    @ObservationIgnored private let scanner: Scanner
+    /// Nil for results restored from disk.
+    @ObservationIgnored private let scanner: Scanner?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastRefresh = Date.distantPast
     @ObservationIgnored private var appliedFilter: FilterOptions
@@ -72,12 +74,40 @@ final class ScanSession: Identifiable {
         root.applyFilters(appliedFilter)
     }
 
+    /// Finished results saved by an earlier run of the app.
+    init(restoring a: ScanArchive.Loaded) {
+        scanner = nil
+        path = a.path
+        root = a.root
+        isVolume = a.isVolume
+        estimate = nil
+        appliedFilter = Preferences.shared.filter
+        root.applyFilters(appliedFilter)
+        result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
+                            fileCount: a.fileCount, dirCount: a.dirCount, unreadableCount: a.unreadableCount,
+                            unreadable: a.unreadable, duration: a.duration, date: a.date, appliedFilter: appliedFilter)
+        progress = ScanProgress(files: a.fileCount, dirs: a.dirCount, bytes: root.size)
+        state = .done
+        treeVersion = 1
+    }
+
+    /// Finished results older than `ScanArchive.lifetime`.
+    var isExpired: Bool {
+        guard let result else { return false }
+        return Date().timeIntervalSince(result.date) >= ScanArchive.lifetime
+    }
+
+    /// Saves the results to disk (after the scan, and again when part of it is rescanned).
+    func save() {
+        if let result { ScanArchive.save(result) }
+    }
+
     func begin() {
+        guard let scanner else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         timer?.tolerance = 0.03
-        let scanner = scanner
         Task { [weak self] in
             let r = await scanner.scan()
             self?.finish(r)
@@ -86,13 +116,14 @@ final class ScanSession: Identifiable {
 
     func cancel() {
         guard isScanning else { return }
-        scanner.cancel()
+        scanner?.cancel()
         timer?.invalidate()
         timer = nil
         state = .cancelled
     }
 
     private func tick() {
+        guard let scanner else { return }
         progress = scanner.snapshot
         // Refresh sooner the first time so something shows up right away.
         let interval = treeVersion < 2 ? 0.3 : Self.refreshInterval
@@ -102,7 +133,7 @@ final class ScanSession: Identifiable {
     /// Attaches the directory reads finished since the last refresh and recomputes sizes.
     private func refresh() {
         lastRefresh = Date()
-        let (reads, _) = scanner.takeReads()
+        guard let (reads, _) = scanner?.takeReads() else { return }
         guard !reads.isEmpty else { return }
         let t0 = CFAbsoluteTimeGetCurrent()
         for r in reads { apply(r) }
@@ -117,12 +148,12 @@ final class ScanSession: Identifiable {
     func skip(_ node: FileNode) {
         guard isScanning, node.isDirectory, node.flags.contains(.scanning) else { return }
         if !skipRoots.contains(where: { $0 === node }) { skipRoots.append(node) }
-        scanner.skip(node.path)
+        scanner?.skip(node.path)
     }
 
     /// Live scan: a skipped folder was un-ignored, so read whatever of it hasn't been reached yet.
     func unskip(_ node: FileNode) {
-        scanner.unskip(node.path)
+        scanner?.unskip(node.path)
     }
 
     /// After the scan: stops tracking a skip root, and says whether anything under it was left
@@ -175,7 +206,7 @@ final class ScanSession: Identifiable {
         root.applyFilters(prefs.filter, onlyDirty: true)  // bring root.size up to date
         if isVolume { addUnaccountedSpace() }
         root.markDirty()
-        progress = scanner.snapshot
+        if let scanner { progress = scanner.snapshot }
         result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
                             fileCount: r.fileCount, dirCount: r.dirCount, unreadableCount: r.unreadableCount,
                             unreadable: r.unreadable,
@@ -183,6 +214,7 @@ final class ScanSession: Identifiable {
         state = .done
         applyCurrentFilters()
         RecentsStore.shared.record(path: path, size: root.size, fileCount: root.fileCount, date: r.date)
+        save()
         onFinish?(self)
     }
 
@@ -215,8 +247,33 @@ final class ScanSession: Identifiable {
 final class ScanStore {
     static let shared = ScanStore()
     private(set) var sessions: [ScanSession] = []
+    @ObservationIgnored private var expiryTimer: Timer?
 
-    private init() {}
+    private init() {
+        restoreSaved()
+        expiryTimer = Timer.scheduledTimer(withTimeInterval: 10 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeExpired() }
+        }
+    }
+
+    /// Brings back the results saved in the last 24 hours (decoded in the background).
+    private func restoreSaved() {
+        guard ScanArchive.enabled else { return }
+        Task.detached(priority: .userInitiated) {
+            let loaded = ScanArchive.loadAll()
+            await MainActor.run {
+                let store = ScanStore.shared
+                for l in loaded where store.session(for: l.path) == nil {
+                    store.sessions.append(ScanSession(restoring: l))
+                }
+            }
+        }
+    }
+
+    /// Forgets results older than 24 hours.
+    func closeExpired() {
+        for s in sessions where s.isExpired { close(s) }
+    }
 
     static func normalize(_ path: String) -> String { Scanner.canonicalPath(path) }
 
@@ -230,7 +287,7 @@ final class ScanStore {
     func open(_ path: String, fresh: Bool) -> (session: ScanSession, isNew: Bool)? {
         let p = Self.normalize(path)
         if let s = session(for: p) {
-            if !fresh { return (s, false) }
+            if !fresh && !s.isExpired { return (s, false) }
             close(s)
         }
         guard let s = ScanSession(path: p) else { return nil }
@@ -246,5 +303,6 @@ final class ScanStore {
     func close(_ s: ScanSession) {
         s.cancel()
         sessions.removeAll { $0 === s }
+        if !s.isScanning, session(for: s.path) == nil { ScanArchive.delete(path: s.path) }
     }
 }

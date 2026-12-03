@@ -7,6 +7,20 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.9.0 (build 13) — 2026-12-02
+
+- **Results are kept for 24 hours, even across quits.** Finished scans are saved in Space
+  Goblin's own Caches folder and come back (with "Results ready") the next time you open the
+  app. Results older than 24 hours are dropped; Close Results or a rescan discards the saved copy.
+- **Warning before quitting during a scan.** Quitting while a scan is running asks first, since
+  the scan would stop and its progress would be lost.
+- **Tabs from the title bar.** Right-click the top of the window for New Tab and Show/Hide Tab
+  Bar (when only one tab is open); right-click a tab for Close Tab and Close Other Tabs. Also
+  File → New Tab (⌘T) and the tab bar's + button.
+- Removed the **View** menu.
+- Recent Scans shows the home folder by its name instead of `~` (subfolders still show as
+  `~/Developer` etc.).
+
 ## 2.8.0 (build 12) — 2026-12-02
 
 - **Arrow keys pick a folder.** In the map, the arrow keys move the selection between the
