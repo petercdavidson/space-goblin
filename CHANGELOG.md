@@ -7,6 +7,20 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.10.0 (build 14) — 2026-12-02
+
+- **Huge folders no longer look stuck.** The file count and size now go up while a folder is
+  being read, not only when it's finished. A folder that takes more than a couple of seconds
+  (say, tens of thousands of render frames on a slow network drive) is named in the progress
+  line with how many of its items have been read so far.
+- **Cancel and Ignore stop a folder partway.** Cancelling a scan, or ignoring the folder being
+  read, now takes effect within a fraction of a second instead of waiting for the whole folder.
+- **Faster on network drives.** Folders are read with `getattrlistbulk`, which gets names and
+  sizes in batches instead of asking the server about each file separately. Local scans are
+  about 25–30% faster too.
+- A few protected macOS system folders (e.g. data vaults under `/private/var/folders`) that
+  were silently left out before now appear in the list of unreadable folders.
+
 ## 2.9.0 (build 13) — 2026-12-02
 
 - **Results are kept for 24 hours, even across quits.** Finished scans are saved in Space

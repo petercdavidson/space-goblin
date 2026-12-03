@@ -171,6 +171,36 @@ enum SelfTest {
                 }
             }
 
+            // A huge folder on a slow drive (simulated with a pause per entry): the progress line
+            // counts its items as they're read, and ignoring it or cancelling stops it partway.
+            let big = "/System/Library/PrivateFrameworks"
+            Scanner.testEntryDelay = 3000
+            do {
+                let s = Scanner(path: big, filter: Preferences.shared.filter, live: true)
+                let scan = Task.detached { await s.scan() }
+                await wait(2.6)
+                let p = s.snapshot
+                // (Its items are all folders, so the file count stays 0.)
+                check(p.currentPath == big && (p.currentPathItems ?? 0) > 100 && p.dirs == 0,
+                      "a slow folder's items are counted while it's read (\(p.currentPathItems ?? 0) items so far)")
+                let t0 = Date()
+                s.skip(big)
+                let r = await scan.value
+                let (reads, _) = s.takeReads()
+                check(r != nil && Date().timeIntervalSince(t0) < 1 && reads.count == 1 && reads[0].skipped,
+                      "ignoring a folder stops its read partway (\(Fmt.duration(Date().timeIntervalSince(t0))))")
+            }
+            do {
+                let s = Scanner(path: big, filter: Preferences.shared.filter, live: true)
+                let scan = Task.detached { await s.scan() }
+                await wait(1.0)
+                let t0 = Date()
+                s.cancel()
+                let r = await scan.value
+                check(r == nil && Date().timeIntervalSince(t0) < 1, "cancel stops a folder read partway")
+            }
+            Scanner.testEntryDelay = 0
+
             // Free space / still scanning go last, which squarify puts in the bottom-right corner.
             let box = CGRect(x: 0, y: 0, width: 1200, height: 800)
             let rects = TreemapLayout.squarify([300, 120, 80, 50, 20, 260, 100], in: box)

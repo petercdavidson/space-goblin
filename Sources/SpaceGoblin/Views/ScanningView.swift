@@ -18,7 +18,7 @@ struct ScanProgressBar: View {
                 ProgressView(value: f).frame(width: 120)
                 Text(Fmt.percent(Int64(f * 1000), of: 1000)).monospacedDigit().foregroundStyle(.secondary)
             }
-            Text(Fmt.abbreviate(p.currentPath))
+            Text(p.currentLabel)
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -79,7 +79,7 @@ struct ScanProgressView: View {
                 stat("Elapsed", Fmt.duration(Date().timeIntervalSince(session.start)))
             }
 
-            Text(Fmt.abbreviate(p.currentPath))
+            Text(p.currentLabel)
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -130,5 +130,15 @@ struct ScanPlaceholder: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
         .allowsHitTesting(false)
+    }
+}
+
+extension ScanProgress {
+    /// The folder being read, for the progress line. A folder that's been taking a while (a huge
+    /// folder on a slow network drive, say) also shows how much of it has been read so far.
+    var currentLabel: String {
+        let path = Fmt.abbreviate(currentPath)
+        guard let n = currentPathItems else { return path }
+        return "\(path) — \(Fmt.count(n)) items so far"
     }
 }

@@ -81,8 +81,10 @@ the app from Dropbox don't need the certificate.
   restored individually or with Clear List. Settings persist and are also in Settings (⌘,).
 
 **Scanner**
-- Multi-threaded `readdir`/`fstatat` walker. Reports allocated size on disk (matches `du`),
-  counts hard links once, and skips other mounted volumes and APFS system-volume duplicates.
+- Multi-threaded `getattrlistbulk` walker (names and sizes come back in batches, so network
+  drives don't need a round trip per file; falls back to `readdir`/`fstatat`). Reports allocated
+  size on disk (matches `du`), counts hard links once, and skips other mounted volumes and APFS
+  system-volume duplicates.
 - **While scanning**, choose (Options → While Scanning, or Settings) between:
   - **Live Map** (default): the treemap laid out from everything read so far, refreshing about
     every ¾ s with a quick crossfade. It shifts as the scan goes and ends up as the final map.
@@ -94,7 +96,10 @@ the app from Dropbox don't need the certificate.
   - **Progress**: a progress bar with files, folders, size, elapsed time and the current path.
   Switch mid-scan with **Show Progress** / **Show Live Map**.
 - A progress strip under the live map shows files, size, elapsed time, % (for disks), and the
-  current path, with **Cancel Scan** (⌘.).
+  current path, with **Cancel Scan** (⌘.). Counts include folders still being read; a folder
+  that takes more than a couple of seconds (e.g. a huge render folder on a slow server) is
+  shown with how many of its items have been read so far. Cancel, or ignoring that folder,
+  stops it partway.
 
 ## Project layout
 

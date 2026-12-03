@@ -6,6 +6,10 @@ struct ScanProgress: Sendable {
     var dirs = 0
     var bytes: Int64 = 0
     var currentPath = ""
+    /// Set when one folder has been taking a while (e.g. tens of thousands of files on a slow
+    /// network drive): `currentPath` is that folder and this is how many items of it have been
+    /// read so far.
+    var currentPathItems: Int?
 }
 
 /// A folder the scanner wasn't allowed to open (or that vanished), and why.
@@ -48,8 +52,13 @@ struct ScanResult: @unchecked Sendable {
 }
 
 /// Multi-threaded directory scanner. Worker threads pull directories off a shared stack,
-/// read them with readdir/fstatat, and push subdirectories back. Sizes are allocated
-/// sizes (st_blocks), hard links are counted once, and other mount points are skipped.
+/// read them with getattrlistbulk (names and attributes in batches, which matters on network
+/// drives, where a separate stat per file is a round trip to the server), and push
+/// subdirectories back. Sizes are allocated sizes, hard links are counted once, and other
+/// mount points are skipped.
+///
+/// A folder read in progress reports its counts every so often, so the progress line moves
+/// during a huge folder, and a cancel or an ignore stops it partway.
 ///
 /// In **live** mode the workers never modify a node that's already part of the tree: each
 /// directory read is queued as a `DirectoryRead` and the main thread attaches it (see
@@ -91,6 +100,28 @@ final class Scanner: @unchecked Sendable {
     private let inodeLock = NSLock()
     private var seenInodes = Set<Inode>()
 
+    /// The folder each worker is reading right now (by worker slot), with its counts so far.
+    private struct InFlight {
+        let path: String
+        let start: UInt64
+        var items = 0
+        var files = 0
+        var bytes: Int64 = 0
+    }
+    private var inFlight: [InFlight?] = []
+    /// A folder read that has taken this long is named, with its item count, in the progress line.
+    static let longReadNanos: UInt64 = 2_000_000_000
+    /// How often a folder read in progress reports its counts and checks for a cancel or ignore.
+    private static let checkpointNanos: UInt64 = 200_000_000
+    private static let bulkBufferSize = 256 << 10
+    /// `SG_POSIX_READ=1` reads folders with readdir + fstatat instead (for comparing the two).
+    private static let forcePOSIX = ProcessInfo.processInfo.environment["SG_POSIX_READ"] != nil
+
+    /// Self-test only: a pause after each entry, to make a folder read as slow as on a network drive.
+    nonisolated(unsafe) static var testEntryDelay: useconds_t = 0
+
+    private static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+
     init(path: String, filter: FilterOptions, live: Bool = false) {
         let p = Scanner.canonicalPath(path)
         rootPath = p
@@ -131,9 +162,23 @@ final class Scanner: @unchecked Sendable {
         }
     }
 
+    /// Progress for display: finished folders plus what's been read so far of the ones in
+    /// progress. If one of those has been going a while, it's named as the current path.
     var snapshot: ScanProgress {
         lock.lock(); defer { lock.unlock() }
-        return progress
+        var p = progress
+        let now = Scanner.now()
+        var longest: InFlight?
+        for case let f? in inFlight {
+            p.files += f.files
+            p.bytes += f.bytes
+            if now &- f.start >= Scanner.longReadNanos, f.start < (longest?.start ?? .max) { longest = f }
+        }
+        if let longest {
+            p.currentPath = longest.path
+            p.currentPathItems = longest.items
+        }
+        return p
     }
 
     /// Live mode: directory reads finished since the last call, in the order they happened
@@ -206,11 +251,12 @@ final class Scanner: @unchecked Sendable {
         if root.kind == .directory {
             stack = [(root, rootPath)]
             let workers = max(2, min(ProcessInfo.processInfo.activeProcessorCount, 8))
+            inFlight = Array(repeating: nil, count: workers)
             let group = DispatchGroup()
-            for _ in 0..<workers {
+            for slot in 0..<workers {
                 group.enter()
                 let t = Thread { [self] in
-                    worker()
+                    worker(slot: slot)
                     group.leave()
                 }
                 t.stackSize = 4 << 20
@@ -241,7 +287,9 @@ final class Scanner: @unchecked Sendable {
                           date: Date(), appliedFilter: filter)
     }
 
-    private func worker() {
+    private func worker(slot: Int) {
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: Scanner.bulkBufferSize, alignment: 16)
+        defer { buffer.deallocate() }
         while true {
             lock.lock()
             while stack.isEmpty && active > 0 && !cancelled { lock.wait() }
@@ -259,46 +307,219 @@ final class Scanner: @unchecked Sendable {
             }
             active += 1
             progress.currentPath = path
+            inFlight[slot] = InFlight(path: path, start: Scanner.now())
             lock.unlock()
 
-            var subdirs: [(FileNode, String)] = []
-            let (children, files, bytes, err) = readDirectory(path: path, parent: node, subdirs: &subdirs)
-            let ok = err == 0
-            if !live {
-                node.children = children
-                if !ok { node.flags.insert([.unreadable, .restricted]) }
-            }
+            let l = readDirectory(path: path, parent: node, slot: slot, buffer: buffer)
 
             lock.lock()
             active -= 1
+            inFlight[slot] = nil
+            if l.stopped {
+                // Cancelled, or ignored partway: drop what was read of it.
+                if live && !cancelled { reads.append(DirectoryRead(node: node, children: [], ok: true, skipped: true)) }
+                if active == 0 { lock.broadcast() }
+                lock.unlock()
+                continue
+            }
+            let ok = l.err == 0
+            if !live {
+                node.children = l.children
+                if !ok { node.flags.insert([.unreadable, .restricted]) }
+            }
             // Queue the read before its subdirectories can be picked up, so reads stay in order.
-            if live { reads.append(DirectoryRead(node: node, children: children, ok: ok)) }
-            stack.append(contentsOf: subdirs)
-            progress.files += files
+            if live { reads.append(DirectoryRead(node: node, children: l.children, ok: ok)) }
+            stack.append(contentsOf: l.subdirs)
+            progress.files += l.files
             progress.dirs += 1
-            progress.bytes += bytes
+            progress.bytes += l.bytes
             if !ok {
                 unreadable += 1
                 if unreadableList.count < Scanner.maxUnreadableListed {
-                    unreadableList.append(UnreadableFolder(path: path, reason: .init(errno: err)))
+                    unreadableList.append(UnreadableFolder(path: path, reason: .init(errno: l.err)))
                 }
             }
-            if !subdirs.isEmpty || active == 0 { lock.broadcast() }
+            if !l.subdirs.isEmpty || active == 0 { lock.broadcast() }
             lock.unlock()
         }
     }
 
-    /// Reads one directory; the last value is 0, or the errno if it couldn't be opened.
-    /// Must not modify `parent`: in live mode the main thread may be reading it.
-    private func readDirectory(path: String, parent node: FileNode,
-                               subdirs: inout [(FileNode, String)]) -> ([FileNode], Int, Int64, Int32) {
-        guard let dir = opendir(path) else { return ([], 0, 0, errno) }
+    /// One folder's contents, as read by `readDirectory`.
+    private struct Listing {
+        var children: [FileNode] = []
+        var subdirs: [(FileNode, String)] = []
+        var files = 0
+        var bytes: Int64 = 0
+        /// 0, or the errno if the folder couldn't be opened.
+        var err: Int32 = 0
+        /// The read was stopped partway (cancelled, or the folder was ignored).
+        var stopped = false
+        /// When to next report counts and check for a stop.
+        var nextCheckpoint = Scanner.now() + Scanner.checkpointNanos
+    }
+
+    /// One directory entry's attributes, from either way of reading a folder.
+    private struct Entry {
+        enum Kind { case directory, file, other }
+        var kind: Kind
+        var hidden: Bool  // UF_HIDDEN
+        var uid: uid_t
+        var mtime: Int
+        var size: Int64
+        var links: UInt32
+        var dev: Int32
+        var ino: UInt64
+    }
+
+    /// Reads one directory. Must not modify `parent`: in live mode the main thread may be reading it.
+    private func readDirectory(path: String, parent: FileNode, slot: Int,
+                               buffer: UnsafeMutableRawPointer) -> Listing {
+        var l = Listing()
+        if !Scanner.forcePOSIX {
+            let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard fd >= 0 else { l.err = errno; return l }
+            let supported = readBulk(fd: fd, path: path, parent: parent, slot: slot, buffer: buffer, into: &l)
+            close(fd)
+            if supported { return l }
+            l = Listing()
+        }
+        readPOSIX(path: path, parent: parent, slot: slot, into: &l)
+        return l
+    }
+
+    /// Adds an entry to the listing. Returns false if the read should stop.
+    private func add(_ e: Entry, name: String, prefix: String, parent node: FileNode,
+                     path: String, slot: Int, to l: inout Listing) -> Bool {
+        var flags: FileNode.Flags = []
+        if name.hasPrefix(".") || e.hidden { flags.insert(.hidden) }
+        if e.uid != myUID { flags.insert(.restricted) }
+        let mtime = TimeInterval(e.mtime)
+
+        switch e.kind {
+        case .directory:
+            let childPath = prefix + name
+            if skipPaths.contains(childPath) { break }
+            if Scanner.isPackage(name) { flags.insert(.package) }
+            if live { flags.insert(.scanning) }
+            let child = FileNode(name: name, kind: .directory, flags: flags, modified: mtime)
+            child.parent = node
+            l.children.append(child)
+            l.subdirs.append((child, childPath))
+        case .file:
+            var size = e.size
+            if e.links > 1 {
+                let key = Inode(dev: e.dev, ino: e.ino)
+                inodeLock.lock()
+                let inserted = seenInodes.insert(key).inserted
+                inodeLock.unlock()
+                if !inserted { size = 0 }
+            }
+            let child = FileNode(name: name, kind: .file, flags: flags, size: size, modified: mtime)
+            child.parent = node
+            l.children.append(child)
+            l.files += 1
+            l.bytes += size
+        case .other:
+            break  // Symlinks, sockets, devices etc. are ignored.
+        }
+
+        if Scanner.testEntryDelay > 0 { usleep(Scanner.testEntryDelay) }
+        guard Scanner.now() >= l.nextCheckpoint else { return true }
+        l.nextCheckpoint = Scanner.now() + Scanner.checkpointNanos
+        return !checkpoint(slot: slot, path: path, l)
+    }
+
+    /// Publishes a read's counts so far; returns true if it should stop (the scan was cancelled,
+    /// or the folder was ignored).
+    private func checkpoint(slot: Int, path: String, _ l: Listing) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        inFlight[slot]?.items = l.children.count
+        inFlight[slot]?.files = l.files
+        inFlight[slot]?.bytes = l.bytes
+        return cancelled || (live && !skipped.isEmpty && isSkipped(path))
+    }
+
+    private static let bulkAttributes: attrlist = {
+        var a = attrlist()
+        a.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        a.commonattr = attrgroup_t(truncatingIfNeeded: ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_ERROR)
+            | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
+            | attrgroup_t(ATTR_CMN_MODTIME) | attrgroup_t(ATTR_CMN_OWNERID) | attrgroup_t(ATTR_CMN_FLAGS)
+            | attrgroup_t(ATTR_CMN_FILEID)
+        a.fileattr = attrgroup_t(ATTR_FILE_LINKCOUNT) | attrgroup_t(ATTR_FILE_ALLOCSIZE)
+        return a
+    }()
+
+    /// Reads a folder with getattrlistbulk. Returns false if the file system doesn't support it
+    /// (nothing has been read then).
+    private func readBulk(fd: Int32, path: String, parent: FileNode, slot: Int,
+                          buffer: UnsafeMutableRawPointer, into l: inout Listing) -> Bool {
+        var attrs = Scanner.bulkAttributes
+        let prefix = path == "/" ? "/" : path + "/"
+        var first = true
+        while true {
+            let n = getattrlistbulk(fd, &attrs, buffer, Scanner.bulkBufferSize, 0)
+            if n < 0 {
+                if first && (errno == ENOTSUP || errno == EINVAL) { return false }
+                break  // Like readdir: an error partway ends the listing.
+            }
+            first = false
+            if n == 0 { break }
+            var entry = UnsafeRawPointer(buffer)
+            for _ in 0..<n {
+                let length = Int(entry.loadUnaligned(as: UInt32.self))
+                defer { entry += length }
+                var p = entry + 4
+                let returned = p.loadUnaligned(as: attribute_set_t.self)
+                p += MemoryLayout<attribute_set_t>.size
+                let common = returned.commonattr
+                func has(_ bit: Int32) -> Bool { common & attrgroup_t(bit) != 0 }
+                func take<T>(_: T.Type) -> T {
+                    let v = p.loadUnaligned(as: T.self)
+                    p += MemoryLayout<T>.size
+                    return v
+                }
+
+                var error: UInt32 = 0
+                if has(ATTR_CMN_ERROR) { error = take(UInt32.self) }
+                guard has(ATTR_CMN_NAME) else { continue }
+                let nameRef = p.loadUnaligned(as: attrreference_t.self)
+                let name = String(cString: (p + Int(nameRef.attr_dataoffset)).assumingMemoryBound(to: CChar.self))
+                p += MemoryLayout<attrreference_t>.size
+                if error != 0 { continue }  // Like a failed fstatat: leave it out.
+
+                var e = Entry(kind: .other, hidden: false, uid: 0, mtime: 0, size: 0, links: 1, dev: 0, ino: 0)
+                if has(ATTR_CMN_DEVID) { e.dev = take(Int32.self) }
+                if has(ATTR_CMN_OBJTYPE) {
+                    switch take(UInt32.self) {
+                    case VDIR.rawValue: e.kind = .directory
+                    case VREG.rawValue: e.kind = .file
+                    default: break
+                    }
+                }
+                if has(ATTR_CMN_MODTIME) { e.mtime = take(timespec.self).tv_sec }
+                if has(ATTR_CMN_OWNERID) { e.uid = take(uid_t.self) }
+                if has(ATTR_CMN_FLAGS) { e.hidden = take(UInt32.self) & UInt32(UF_HIDDEN) != 0 }
+                if has(ATTR_CMN_FILEID) { e.ino = take(UInt64.self) }
+                let file = returned.fileattr
+                if file & attrgroup_t(ATTR_FILE_LINKCOUNT) != 0 { e.links = take(UInt32.self) }
+                if file & attrgroup_t(ATTR_FILE_ALLOCSIZE) != 0 { e.size = take(Int64.self) }
+
+                if !add(e, name: name, prefix: prefix, parent: parent, path: path, slot: slot, to: &l) {
+                    l.stopped = true
+                    return true
+                }
+            }
+        }
+        return true
+    }
+
+    /// Reads a folder with readdir + fstatat (file systems without getattrlistbulk).
+    private func readPOSIX(path: String, parent: FileNode, slot: Int, into l: inout Listing) {
+        guard let dir = opendir(path) else { l.err = errno; return }
         defer { closedir(dir) }
         let fd = dirfd(dir)
         let prefix = path == "/" ? "/" : path + "/"
-        var children: [FileNode] = []
-        var files = 0
-        var bytes: Int64 = 0
 
         while let ent = readdir(dir) {
             let namlen = Int(ent.pointee.d_namlen)
@@ -317,38 +538,15 @@ final class Scanner: @unchecked Sendable {
             guard ok else { continue }
 
             let type = st.st_mode & S_IFMT
-            var flags: FileNode.Flags = []
-            if name.hasPrefix(".") || (st.st_flags & UInt32(UF_HIDDEN)) != 0 { flags.insert(.hidden) }
-            if st.st_uid != myUID { flags.insert(.restricted) }
-            let mtime = TimeInterval(st.st_mtimespec.tv_sec)
-
-            if type == S_IFDIR {
-                let childPath = prefix + name
-                if skipPaths.contains(childPath) { continue }
-                if Scanner.isPackage(name) { flags.insert(.package) }
-                if live { flags.insert(.scanning) }
-                let child = FileNode(name: name, kind: .directory, flags: flags, modified: mtime)
-                child.parent = node
-                children.append(child)
-                subdirs.append((child, childPath))
-            } else if type == S_IFREG {
-                var size = Int64(st.st_blocks) * 512
-                if st.st_nlink > 1 {
-                    let key = Inode(dev: st.st_dev, ino: st.st_ino)
-                    inodeLock.lock()
-                    let inserted = seenInodes.insert(key).inserted
-                    inodeLock.unlock()
-                    if !inserted { size = 0 }
-                }
-                let child = FileNode(name: name, kind: .file, flags: flags, size: size, modified: mtime)
-                child.parent = node
-                children.append(child)
-                files += 1
-                bytes += size
+            let e = Entry(kind: type == S_IFDIR ? .directory : type == S_IFREG ? .file : .other,
+                          hidden: (st.st_flags & UInt32(UF_HIDDEN)) != 0, uid: st.st_uid,
+                          mtime: st.st_mtimespec.tv_sec, size: Int64(st.st_blocks) * 512,
+                          links: UInt32(st.st_nlink), dev: st.st_dev, ino: st.st_ino)
+            if !add(e, name: name, prefix: prefix, parent: parent, path: path, slot: slot, to: &l) {
+                l.stopped = true
+                return
             }
-            // Symlinks, sockets, devices etc. are ignored.
         }
-        return (children, files, bytes, 0)
     }
 
     // MARK: - Helpers
