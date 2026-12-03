@@ -24,26 +24,8 @@ struct ScanProgressBar: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(-2)  // gives way first in a narrow window
+                .layoutPriority(-1)  // gives way first in a narrow window
                 .help(p.currentPath)
-            Text("Clicking and zooming unlock when the scan finishes")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .truncationMode(.tail)
-                .layoutPriority(-1)  // gives way after the path
-                .help("The map keeps shifting while it builds, so it’s look-only until the scan finishes. Hovering works.")
-            if session.estimate != nil {
-                let hidden = Preferences.shared.hideUnscanned
-                Button {
-                    Preferences.shared.hideUnscanned.toggle()
-                } label: {
-                    Label(hidden ? "Show Unscanned" : "Hide Unscanned", systemImage: hidden ? "eye" : "eye.slash")
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .help(hidden ? "Show the space not read yet as a “Still scanning” block"
-                             : "Leave out the space not read yet, so what’s been scanned fills the map")
-            }
             Button("Show Progress") { Preferences.shared.scanDisplay = .progress }
                 .controlSize(.small)
                 .fixedSize()
@@ -140,7 +122,7 @@ struct ScanPlaceholder: View {
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
             Text("Scanning “\(session.displayName)”…")
                 .font(.title2.weight(.semibold))
-            Text("The map builds up as folders are read. Hover to look around while the scan continues.")
+            Text("The map builds up as folders are read. Hover or right-click to look around while the scan continues.")
                 .foregroundStyle(.secondary)
             ProgressView().controlSize(.small).padding(.top, 4)
         }

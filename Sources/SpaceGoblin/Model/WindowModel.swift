@@ -86,6 +86,7 @@ final class WindowModel {
         rememberFocus()
         session = s
         s.applyCurrentFilters()  // the ignore settings may have changed while it was in the background
+        defer { rescanSkipped() }
         let target = restoreFocusPath ?? lastFocus[s.id]
         // While a scan builds the map, the view stays at the top (no zooming until it's done).
         focus = s.isScanning ? s.root : (target.flatMap { s.root.descendant(atPath: $0) } ?? s.root)
@@ -120,6 +121,7 @@ final class WindowModel {
 
     /// Called when the shown session's scan finishes.
     func sessionDidFinish() {
+        rescanSkipped()
         guard let s = session, let p = pendingFocusPath else { return }
         pendingFocusPath = nil
         if focus === s.root, let n = s.root.descendant(atPath: p) { focus = n }
@@ -182,6 +184,21 @@ final class WindowModel {
         }
         if let s = selection, s.ancestry.contains(where: { $0.flags.contains(.excluded) }) { selection = nil }
         hover = nil
+        rescanSkipped()
+    }
+
+    /// Folders ignored mid-scan weren't (fully) read. Once one is no longer ignored, the scan
+    /// goes back to reading it, and when the scan is done the folder is rescanned so the parts
+    /// it skipped show their real contents.
+    private func rescanSkipped() {
+        guard let session else { return }
+        for n in session.skipRoots where !n.ancestry.contains(where: { $0.flags.contains(.excluded) }) {
+            if session.isScanning {
+                session.unskip(n)
+            } else if session.finishSkip(n) {
+                rescan(n, skippedParts: true)
+            }
+        }
     }
 
     // MARK: - Actions
@@ -210,10 +227,12 @@ final class WindowModel {
     func ignore(_ node: FileNode) {
         guard !node.isRoot else { return }
         prefs.ignore(node.path)
+        session?.skip(node)  // mid-scan: don't bother reading it
         showToast("Ignoring “\(node.displayName)”", systemImage: "eye.slash")
     }
 
-    func rescan(_ node: FileNode) {
+    /// `skippedParts`: the folder was ignored mid-scan, so parts of it were never read.
+    func rescan(_ node: FileNode, skippedParts: Bool = false) {
         if node.isRoot { rescanAll(); return }
         guard !isScanning else {
             showToast("Wait for the scan to finish to rescan a folder", systemImage: "hourglass")
@@ -232,20 +251,26 @@ final class WindowModel {
                 self.showToast("Couldn’t rescan “\((path as NSString).lastPathComponent)”", systemImage: "exclamationmark.triangle")
                 return
             }
-            self.replace(current, in: parent, with: r.root)
+            self.replace(current, in: parent, with: r.root, skippedParts: skippedParts)
             self.showToast("Rescanned “\(current.name)”", systemImage: "checkmark.circle")
         }
     }
 
-    private func replace(_ old: FileNode, in parent: FileNode, with new: FileNode) {
+    private func replace(_ old: FileNode, in parent: FileNode, with new: FileNode, skippedParts: Bool) {
         let focusPath = focus?.path
         new.name = old.name
-        new.flags = old.flags.subtracting(.excluded).union(new.flags.intersection([.unreadable]))
+        new.flags = old.flags.subtracting([.excluded, .skipped, .scanning]).union(new.flags.intersection([.unreadable]))
         new.parent = parent
         // A free-space node is only ever attached to volume roots, never here.
         new.children.removeAll { $0.isPseudo }
         if let i = parent.children.firstIndex(where: { $0 === old }) {
             parent.children[i] = new
+        }
+        // What a scan skipped was counted in "Unreadable & System" (disk in use, minus what the
+        // scan read); now that it's been read, take it back out of there.
+        if skippedParts, let root, new.size > old.size,
+           let u = root.children.first(where: { $0.kind == .unaccounted }) {
+            u.size = max(0, u.size - (new.size - old.size))
         }
         adjust(from: parent, size: new.size - old.size, files: new.fileCount - old.fileCount)
         if let fp = focusPath, focus?.isSelfOrDescendant(of: old) == true {

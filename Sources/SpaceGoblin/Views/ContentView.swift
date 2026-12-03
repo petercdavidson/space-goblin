@@ -50,8 +50,8 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        switch model.screen {
-        case .treemap:
+        // Home has no toolbar buttons: its own big New Scan button (and ⌘O) covers scanning.
+        if model.screen == .treemap {
             ToolbarItem(placement: .navigation) {
                 Button { model.goHome() } label: { Label("Home", systemImage: "house") }
                     .help("Back to the Home screen")
@@ -70,22 +70,15 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 IgnoreMenu()
             }
-        case .home:
-            ToolbarItem(placement: .primaryAction) {
-                Button { model.chooseFolderToScan() } label: { Label("Scan Folder…", systemImage: "folder.badge.plus") }
-                    .help("Choose a disk or folder to scan")
-            }
         }
     }
 }
 
 /// The app version (from Info.plist), shown small and faint in a corner of every screen.
+/// The build number is left to the About window.
 struct VersionLabel: View {
     static let text: String = {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String
-        return "v\(short)" + (build.map { " (\($0))" } ?? "")
+        "v" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
     }()
 
     var body: some View {

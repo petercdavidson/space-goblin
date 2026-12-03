@@ -26,6 +26,8 @@ final class FileNode: @unchecked Sendable {
         static let dirty = Flags(rawValue: 1 << 5)
         /// Live scan: a directory whose contents haven't all been read yet.
         static let scanning = Flags(rawValue: 1 << 6)
+        /// Live scan: ignored while the scan ran, so its contents were never read.
+        static let skipped = Flags(rawValue: 1 << 7)
     }
 
     /// For the root node this is the full path; for every other node it is the file name.

@@ -22,6 +22,10 @@ struct TreemapScreen: View {
                 map
             }
         }
+        // On macOS 26 the toolbar is see-through. SwiftUI backgrounds reach up under it, so this
+        // gives the toolbar something to show; without it the strip kept stale (black) pixels
+        // after switching from Home until the window was resized.
+        .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: SessionState(id: model.session?.id, state: model.session?.state)) { old, new in
             guard old.id == new.id, old.state == .scanning, let s = model.session else { return }
             switch new.state {
@@ -305,7 +309,7 @@ struct HoverCard: View {
                 if item.kind == .unaccounted {
                     GridRow(alignment: .top) {
                         label("Includes")
-                        Text("Folders that couldn’t be read, plus system space no folder shows: swap, local Time Machine snapshots and other system volumes.")
+                        Text("Folders that couldn’t be read (or were ignored mid-scan), plus system space no folder shows: swap, local Time Machine snapshots and other system volumes.")
                             .frame(width: 230, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -538,7 +542,7 @@ struct StatusBar: View {
                 }
                 .frame(maxWidth: 360, alignment: .trailing)
             } else {
-                Text("Double-click to zoom in · Esc to zoom out · Space for Quick Look")
+                Text("Arrow keys to select · Double-click or Return to zoom in · Esc to zoom out · Space for Quick Look")
                     .foregroundStyle(.tertiary)
             }
             VersionLabel()

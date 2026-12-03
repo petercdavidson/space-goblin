@@ -68,6 +68,8 @@ final class Scanner: @unchecked Sendable {
         let node: FileNode
         let children: [FileNode]
         let ok: Bool
+        /// Ignored mid-scan, so it wasn't read (children is empty).
+        var skipped = false
     }
 
     private let filter: FilterOptions
@@ -80,6 +82,8 @@ final class Scanner: @unchecked Sendable {
     static let maxUnreadableListed = 5000
     private var cancelled = false
     private var reads: [DirectoryRead] = []
+    /// Live mode: folders ignored during the scan. They (and everything under them) aren't read.
+    private var skipped: [String] = []
     private let skipPaths: Set<String>
     private let myUID = getuid()
 
@@ -157,6 +161,26 @@ final class Scanner: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Live mode: stop reading `path` and everything under it (it was ignored mid-scan).
+    /// Folders already read stay as they are.
+    func skip(_ path: String) {
+        lock.lock()
+        skipped.append(path)
+        lock.unlock()
+    }
+
+    /// Live mode: read `path` after all (it was un-ignored mid-scan). Anything already skipped
+    /// stays skipped; the window reads it again once the scan is done.
+    func unskip(_ path: String) {
+        lock.lock()
+        skipped.removeAll { $0 == path }
+        lock.unlock()
+    }
+
+    private func isSkipped(_ path: String) -> Bool {
+        skipped.contains { path == $0 || path.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+    }
+
     var isCancelled: Bool {
         lock.lock(); defer { lock.unlock() }
         return cancelled
@@ -227,6 +251,12 @@ final class Scanner: @unchecked Sendable {
                 return
             }
             let (node, path) = stack.removeLast()
+            if live && !skipped.isEmpty && isSkipped(path) {
+                reads.append(DirectoryRead(node: node, children: [], ok: true, skipped: true))
+                if stack.isEmpty && active == 0 { lock.broadcast() }
+                lock.unlock()
+                continue
+            }
             active += 1
             progress.currentPath = path
             lock.unlock()

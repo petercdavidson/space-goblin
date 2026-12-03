@@ -108,6 +108,40 @@ enum SelfTest {
                 m.applyFilters()
                 check(root.displaySize == shown, "unignore restores size")
             }
+
+            // Ignoring a folder mid-scan stops it being read; un-ignoring it reads it after all.
+            m.open(path: path, fresh: true)
+            var skippedPath: String?
+            while m.isScanning {
+                if skippedPath == nil, let r = m.root,
+                   let d = r.children.first(where: { $0.isDirectory && $0.flags.contains(.scanning) }) {
+                    skippedPath = d.path
+                    m.ignore(d)
+                }
+                await wait(0.005)
+            }
+            if let sp = skippedPath, let r = m.root, let d = r.descendant(atPath: sp) {
+                let wasSkipped = anyFlag(d, [.skipped])
+                print("  (ignored \(d.name) mid-scan; skipped before it was fully read: \(wasSkipped))")
+                check(consistent(r), "consistent after ignoring mid-scan")
+                Preferences.shared.unignore(sp)
+                m.applyFilters()
+                if wasSkipped {
+                    for _ in 0..<400 where r.descendant(atPath: sp) === d { await wait(0.05) }
+                }
+                // The folder is read on its own, like any Rescan, so it's compared with a scan of just
+                // that folder (a whole-tree scan can count shared hard links elsewhere instead).
+                if let direct = await Scanner(path: path, filter: Preferences.shared.filter).scan(),
+                   let solo = await Scanner(path: sp, filter: Preferences.shared.filter).scan() {
+                    let now = r.descendant(atPath: sp)
+                    let expected = wasSkipped ? solo.root.size : (direct.root.descendant(atPath: sp)?.size ?? -1)
+                    check((!wasSkipped || now !== d) && now?.size == expected && r.fileCount == direct.root.fileCount,
+                          "un-ignoring a skipped folder reads it (\(now?.size ?? -1) vs \(expected))")
+                }
+                check(consistent(r) && !anyFlag(r, [.skipped, .scanning]), "consistent after reading the skipped folder")
+            } else {
+                print("  (scan finished before a folder could be ignored mid-scan)")
+            }
             // Free space / still scanning go last, which squarify puts in the bottom-right corner.
             let box = CGRect(x: 0, y: 0, width: 1200, height: 800)
             let rects = TreemapLayout.squarify([300, 120, 80, 50, 20, 260, 100], in: box)

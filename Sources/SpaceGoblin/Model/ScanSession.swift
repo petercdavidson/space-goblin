@@ -44,6 +44,10 @@ final class ScanSession: Identifiable {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastRefresh = Date.distantPast
     @ObservationIgnored private var appliedFilter: FilterOptions
+    /// Folders ignored mid-scan, so the scan stopped reading inside them.
+    @ObservationIgnored private(set) var skipRoots: [FileNode] = []
+    /// The folders under those that were left unread (each has the `.skipped` flag).
+    @ObservationIgnored private var skippedNodes: [FileNode] = []
 
     private var prefs: Preferences { .shared }
 
@@ -108,8 +112,34 @@ final class ScanSession: Identifiable {
         }
     }
 
+    /// Live scan: stops reading inside a folder that was just ignored. If it's un-ignored later,
+    /// the window reads it again once the scan is done (see `WindowModel.rescanSkipped`).
+    func skip(_ node: FileNode) {
+        guard isScanning, node.isDirectory, node.flags.contains(.scanning) else { return }
+        if !skipRoots.contains(where: { $0 === node }) { skipRoots.append(node) }
+        scanner.skip(node.path)
+    }
+
+    /// Live scan: a skipped folder was un-ignored, so read whatever of it hasn't been reached yet.
+    func unskip(_ node: FileNode) {
+        scanner.unskip(node.path)
+    }
+
+    /// After the scan: stops tracking a skip root, and says whether anything under it was left
+    /// unread (so it needs reading again).
+    func finishSkip(_ node: FileNode) -> Bool {
+        skipRoots.removeAll { $0 === node }
+        let before = skippedNodes.count
+        skippedNodes.removeAll { $0.isSelfOrDescendant(of: node) }
+        return skippedNodes.count != before
+    }
+
     private func apply(_ read: Scanner.DirectoryRead) {
         let dir = read.node
+        if read.skipped {
+            dir.flags.insert(.skipped)
+            skippedNodes.append(dir)
+        }
         if !read.ok { dir.flags.insert([.unreadable, .restricted]) }
         var subdirs: Int32 = 0
         for c in read.children where c.kind == .directory { subdirs += 1 }

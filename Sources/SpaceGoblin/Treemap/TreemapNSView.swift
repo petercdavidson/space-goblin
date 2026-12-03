@@ -29,7 +29,7 @@ final class TreemapNSView: NSView {
     private var magnifyAccumulator: CGFloat = 0
 
     private struct Transition {
-        enum Kind { case zoomIn, zoomOut, crossfade }
+        enum Kind { case zoomIn, zoomOut }
         let start: CFTimeInterval
         let duration: CFTimeInterval
         let kind: Kind
@@ -41,10 +41,10 @@ final class TreemapNSView: NSView {
 
     private var transition: Transition?
     private var displayLink: CADisplayLink?
-    /// True while a zoom animation runs (clicks and hover wait for it; a crossfade doesn't block them).
-    private var isZooming: Bool { transition.map { $0.kind != .crossfade } ?? false }
-    /// The tree is still growing (a live scan): refreshes crossfade, and clicking, zooming and
-    /// the context menu are off because the layout keeps moving. Hover still works.
+    /// True while a zoom animation runs (clicks and hover wait for it).
+    private var isZooming: Bool { transition != nil }
+    /// The tree is still growing (a live scan): clicking and zooming are off because the layout
+    /// keeps moving. Hover and the context menu still work.
     private(set) var isScanning = false
     private var scanEstimate: Int64?
 
@@ -83,14 +83,9 @@ final class TreemapNSView: NSView {
             }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         } else if newVersion != version || newMode != colorMode || estimateChanged {
-            let oldImage = image
             version = newVersion
             colorMode = newMode
-            rebuild()
-            // Live-scan refreshes blend in rather than jump; the finished map appears at once.
-            if animate, scanning, !isZooming, let oldImage, let newImage = image {
-                startCrossfade(from: oldImage, to: newImage)
-            }
+            rebuild()  // live-scan refreshes cut straight to the new layout
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         }
         if newSelection !== selection || rootChanged {
@@ -152,13 +147,11 @@ final class TreemapNSView: NSView {
         ctx.setFillColor(Palette.background.cg())
         ctx.fill(dirtyRect)
 
-        if let t = transition, t.kind != .crossfade {
+        if let t = transition {
             drawTransition(t, ctx)
             return
         }
-        if let t = transition, t.oldImage.width == t.newImage.width, t.oldImage.height == t.newImage.height {
-            drawTransition(t, ctx)
-        } else if let image {
+        if let image {
             drawImage(image, in: CGRect(origin: .zero, size: layoutSize), ctx: ctx)
         }
         // While a scan is still running, the map is drawn desaturated and a little dimmer, so
@@ -211,13 +204,6 @@ final class TreemapNSView: NSView {
 
     // MARK: - Zoom transitions
 
-    private func startCrossfade(from oldImage: CGImage, to newImage: CGImage) {
-        transition = Transition(start: CACurrentMediaTime(), duration: 0.28, kind: .crossfade,
-                                oldImage: oldImage, newImage: newImage, rect: .zero)
-        startDisplayLink()
-        needsDisplay = true
-    }
-
     private func startDisplayLink() {
         if displayLink == nil {
             let link = displayLink(target: self, selector: #selector(tick))
@@ -265,10 +251,7 @@ final class TreemapNSView: NSView {
         let raw = min(1, max(0, (CACurrentMediaTime() - tr.start) / tr.duration))
         let t = CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
         let b = CGRect(origin: .zero, size: layoutSize)
-        if tr.kind == .crossfade {
-            drawImage(tr.newImage, in: b, ctx: ctx)
-            drawImage(tr.oldImage, in: b, ctx: ctx, alpha: 1 - t)
-        } else if tr.kind == .zoomIn {
+        if tr.kind == .zoomIn {
             let frame = lerp(tr.rect, b, t)
             drawImage(tr.oldImage, in: mapRect(b, from: tr.rect, to: frame), ctx: ctx)
             drawImage(tr.newImage, in: frame, ctx: ctx, alpha: min(1, t * 1.6))
@@ -402,20 +385,75 @@ final class TreemapNSView: NSView {
         case 36, 76:  // return / enter
             if let s = selection, s.isDirectory, s !== root { onZoomIn?(s) }
         case 53: onZoomOut?()  // escape
+        case 123 where plainArrow(event): moveSelection(.left)
+        case 124 where plainArrow(event): moveSelection(.right)
+        case 125 where plainArrow(event): moveSelection(.down)
+        case 126 where plainArrow(event): moveSelection(.up)
         default: super.keyDown(with: event)
         }
+    }
+
+    private func plainArrow(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    }
+
+    private enum Direction { case left, right, up, down }
+
+    /// Arrow keys step between the top-level items of the current view (the focus's children),
+    /// picking the nearest one in that direction. Return then zooms into a selected folder.
+    private func moveSelection(_ dir: Direction) {
+        guard let root else { return }
+        let candidates = items.indices.filter {
+            let it = items[$0]
+            return (it.kind == .directory || it.kind == .file) && it.node.parent === root
+        }
+        guard !candidates.isEmpty else { return }
+        // Start from the top-level item that holds the selection (it may be deeper down).
+        var top: FileNode? = selection
+        while let n = top, n.parent !== root { top = n.parent }
+        guard let current = candidates.first(where: { items[$0].node === top }) else {
+            onSelect?(items[candidates[0]].node)  // nothing selected yet: start with the largest
+            return
+        }
+        let a = items[current].rect
+        let tol: CGFloat = 2
+        var best: (index: Int, score: CGFloat, offset: CGFloat)?
+        for i in candidates where i != current {
+            let b = items[i].rect
+            let ahead: CGFloat, across: CGFloat, offset: CGFloat
+            switch dir {
+            case .right:
+                guard b.minX >= a.maxX - tol else { continue }
+                ahead = b.minX - a.maxX; across = max(0, max(a.minY, b.minY) - min(a.maxY, b.maxY)); offset = abs(b.midY - a.midY)
+            case .left:
+                guard b.maxX <= a.minX + tol else { continue }
+                ahead = a.minX - b.maxX; across = max(0, max(a.minY, b.minY) - min(a.maxY, b.maxY)); offset = abs(b.midY - a.midY)
+            case .down:
+                guard b.minY >= a.maxY - tol else { continue }
+                ahead = b.minY - a.maxY; across = max(0, max(a.minX, b.minX) - min(a.maxX, b.maxX)); offset = abs(b.midX - a.midX)
+            case .up:
+                guard b.maxY <= a.minY + tol else { continue }
+                ahead = a.minY - b.maxY; across = max(0, max(a.minX, b.minX) - min(a.maxX, b.maxX)); offset = abs(b.midX - a.midX)
+            }
+            // Prefer items that line up with the current one, then the closest, then the most centered.
+            let score = max(0, ahead) + across * 3
+            if best == nil || score < best!.score - 0.5 || (abs(score - best!.score) <= 0.5 && offset < best!.offset) {
+                best = (i, score, offset)
+            }
+        }
+        if let best { onSelect?(items[best.index].node) }
     }
 
     // MARK: - Context menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard !isScanning else { return nil }
         let p = convert(event.locationInWindow, from: nil)
         guard let idx = itemIndex(at: p) else { return nil }
         let item = items[idx]
         guard item.kind == .file || item.kind == .directory || item.kind == .aggregate else { return nil }
         let node = item.node
-        onSelect?(node)
+        // While scanning the layout keeps moving, so a selection outline would wander off.
+        if !isScanning { onSelect?(node) }
 
         let menu = NSMenu()
         let title = item.kind == .aggregate
@@ -438,8 +476,8 @@ final class TreemapNSView: NSView {
         add("Quick Look", .quickLook, symbol: "eye")
         add("Show in Finder", .reveal, symbol: "folder")
         menu.addItem(.separator())
-        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: node.isDirectory && node !== root)
-        add("Rescan", .rescan, symbol: "arrow.clockwise", )
+        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: !isScanning && node.isDirectory && node !== root)
+        add("Rescan", .rescan, symbol: "arrow.clockwise", enabled: !isScanning)
         add("Ignore", .ignore, symbol: "eye.slash", enabled: node !== root)
         menu.addItem(.separator())
         add("Copy Path", .copyPath, symbol: "doc.on.doc")

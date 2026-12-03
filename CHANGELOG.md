@@ -1,11 +1,28 @@
 # Changelog
 
 Every change to Space Goblin gets a new version. The version is set in `Resources/Info.plist`
-and shown in a bottom corner of the app (e.g. `v2.1 (2)`).
+and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in About Space Goblin.
 
 - **Version** (`CFBundleShortVersionString`): `MAJOR.MINOR.PATCH`. Bump MINOR for new features
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
+
+## 2.8.0 (build 12) — 2026-12-02
+
+- **Arrow keys pick a folder.** In the map, the arrow keys move the selection between the
+  top-level items of the current view (nearest one in that direction); Return zooms into it.
+- **Right-click works during a scan.** Quick Look, Show in Finder, Copy Path and Ignore are
+  available while the map is still building (Zoom In and Rescan wait for the scan to finish).
+  The "Clicking and zooming unlock when the scan finishes" hint is gone.
+- **Ignoring a folder mid-scan skips it.** The scan stops reading inside a folder you ignore
+  while it runs. If you un-ignore it later, it's read again once the scan is done.
+- Live-scan map refreshes cut straight to the new layout instead of cross-fading.
+- Removed the **Show/Hide Unscanned** button from the progress strip (it's still in Ignore →
+  Still Scanning Space).
+- Removed the empty **Edit** menu and the Home screen's toolbar Scan button (the New Scan card
+  and ⌘O do the same).
+- The version in the corner no longer shows the build number; About still does.
+- Fixed: the toolbar turned black after opening a map until the window was resized.
 
 ## 2.7.0 (build 11) — 2026-12-02
 

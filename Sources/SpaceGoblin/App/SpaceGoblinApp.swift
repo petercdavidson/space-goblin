@@ -41,6 +41,15 @@ struct SpaceGoblinApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // No Edit menu: there's nothing to edit. These keep AppKit from adding its own
+        // Dictation and Emoji items, which would bring the menu back.
+        UserDefaults.standard.register(defaults: [
+            "NSDisabledDictationMenuItem": true,
+            "NSDisabledCharacterPaletteMenuItem": true,
+        ])
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare executable (e.g. `swift run`).
         NSApp.setActivationPolicy(.regular)
@@ -100,6 +109,11 @@ struct AppCommands: Commands {
     @FocusedValue(\.windowModel) private var model
 
     var body: some Commands {
+        // Nothing in Space Goblin can be edited, so empty out the Edit menu (SwiftUI drops it).
+        CommandGroup(replacing: .undoRedo) {}
+        CommandGroup(replacing: .pasteboard) {}
+        CommandGroup(replacing: .textEditing) {}
+
         CommandGroup(after: .newItem) {
             Button("Scan Folder…") { model?.chooseFolderToScan() }
                 .keyboardShortcut("o")
