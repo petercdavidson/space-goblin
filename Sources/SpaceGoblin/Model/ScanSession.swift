@@ -10,12 +10,12 @@ import Observation
 /// that changed. A directory loses its `.scanning` flag once everything under it has been read.
 /// The treemap is a best guess from what's been read so far: folders are drawn at their size so
 /// far, so the layout shifts as the scan goes and ends up as the final one.
+///
+/// A scan can be stopped partway: what it has read stays (and is saved), and the folders it
+/// hadn't read yet keep the `.scanning` flag with no children, so it can be resumed later.
 @Observable @MainActor
 final class ScanSession: Identifiable {
-    enum State { case scanning, done, failed, cancelled }
-
-    /// How often the treemap is refreshed during a scan.
-    static let refreshInterval: TimeInterval = 0.75
+    enum State { case scanning, stopped, done, failed, cancelled }
 
     let id = UUID()
     let path: String
@@ -23,35 +23,54 @@ final class ScanSession: Identifiable {
     let isVolume: Bool
     /// Volume scans: bytes in use on the volume, the target for the progress bar.
     let estimate: Int64?
-    let start = Date()
 
     private(set) var state: State = .scanning
     private(set) var progress = ScanProgress()
     /// Bumped whenever the tree's sizes, order, or filtering change.
     private(set) var treeVersion = 0
     private(set) var result: ScanResult?
+    /// Stopped scans: how many folders haven't been read yet.
+    private(set) var unreadFolderCount = 0
 
     var isScanning: Bool { state == .scanning }
+    var isStopped: Bool { state == .stopped }
+    /// Scanning, or stopped partway: some folders haven't been read.
+    var isPartial: Bool { state == .scanning || state == .stopped }
     var displayName: String { root.displayName }
+
+    /// Time spent scanning, across stops and resumes.
+    var elapsed: TimeInterval { elapsedBefore + (isScanning ? Date().timeIntervalSince(segmentStart) : 0) }
 
     /// 0…1 for volume scans, nil when there's nothing to compare against.
     var fractionDone: Double? {
-        guard isScanning, let estimate, estimate > 0 else { return nil }
+        guard isPartial, let estimate, estimate > 0 else { return nil }
         return min(Double(progress.bytes) / Double(estimate), 0.99)
     }
 
     @ObservationIgnored var onFinish: ((ScanSession) -> Void)?
-    /// Nil for results restored from disk.
-    @ObservationIgnored private let scanner: Scanner?
+    /// Nil for results restored from disk, and once a scan stops or finishes.
+    @ObservationIgnored private var scanner: Scanner?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastRefresh = Date.distantPast
     @ObservationIgnored private var appliedFilter: FilterOptions
+    @ObservationIgnored private var segmentStart = Date()
+    @ObservationIgnored private var elapsedBefore: TimeInterval = 0
+    /// Hard links counted so far, handed to the scanner when a stopped scan resumes.
+    @ObservationIgnored private var hardLinks = Set<Scanner.Inode>()
     /// Folders ignored mid-scan, so the scan stopped reading inside them.
     @ObservationIgnored private(set) var skipRoots: [FileNode] = []
     /// The folders under those that were left unread (each has the `.skipped` flag).
     @ObservationIgnored private var skippedNodes: [FileNode] = []
+    /// Folders skipped with Skip This Folder (listed with the unreadable folders).
+    @ObservationIgnored private var userSkipped: [UnreadableFolder] = []
 
     private var prefs: Preferences { .shared }
+
+    /// How often the treemap is refreshed during a scan: the Live Map Updates setting, but never
+    /// so often that redrawing the map would take more than about 40% of the time.
+    private var refreshInterval: TimeInterval {
+        max(prefs.liveUpdates.interval, 2.5 * TreemapNSView.recentRenderCost)
+    }
 
     /// Returns nil if the path can't be read.
     init?(path: String) {
@@ -74,59 +93,143 @@ final class ScanSession: Identifiable {
         root.applyFilters(appliedFilter)
     }
 
-    /// Finished results saved by an earlier run of the app.
+    /// Results saved by an earlier run of the app (finished, or stopped partway).
     init(restoring a: ScanArchive.Loaded) {
         scanner = nil
         path = a.path
         root = a.root
         isVolume = a.isVolume
-        estimate = nil
+        estimate = a.isComplete || !a.isVolume ? nil : Scanner.usedSpace(onVolume: a.path)
         appliedFilter = Preferences.shared.filter
+        if !a.isComplete { ScanSession.countPendingSubdirs(root) }
         root.applyFilters(appliedFilter)
+        userSkipped = a.unreadable.filter { $0.reason == .skipped }
+        elapsedBefore = a.duration
         result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
                             fileCount: a.fileCount, dirCount: a.dirCount, unreadableCount: a.unreadableCount,
-                            unreadable: a.unreadable, duration: a.duration, date: a.date, appliedFilter: appliedFilter)
+                            unreadable: a.unreadable, duration: a.duration, date: a.date, appliedFilter: appliedFilter,
+                            isComplete: a.isComplete)
         progress = ScanProgress(files: a.fileCount, dirs: a.dirCount, bytes: root.size)
-        state = .done
+        state = a.isComplete ? .done : .stopped
+        if !a.isComplete { unreadFolderCount = unreadFolders().count }
         treeVersion = 1
     }
 
-    /// Finished results older than `ScanArchive.lifetime`.
+    /// Partial trees from disk: each folder not fully read counts its subfolders not fully read,
+    /// so `complete` works when the scan resumes.
+    private static func countPendingSubdirs(_ n: FileNode) {
+        guard n.isDirectory, n.flags.contains(.scanning) else { return }
+        var pending: Int32 = 0
+        for c in n.children where c.isDirectory && c.flags.contains(.scanning) {
+            pending += 1
+            countPendingSubdirs(c)
+        }
+        n.pendingSubdirs = pending
+    }
+
+    /// Results older than `ScanArchive.lifetime`.
     var isExpired: Bool {
         guard let result else { return false }
         return Date().timeIntervalSince(result.date) >= ScanArchive.lifetime
     }
 
-    /// Saves the results to disk (after the scan, and again when part of it is rescanned).
-    func save() {
-        if let result { ScanArchive.save(result) }
+    /// Saves the results to disk (after the scan, when it's stopped, and again when part of it is
+    /// rescanned). With `wait`, returns once the file is written (when quitting).
+    func save(wait: Bool = false) {
+        if let result { ScanArchive.save(result, wait: wait) }
     }
 
     func begin() {
         guard let scanner else { return }
+        segmentStart = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         timer?.tolerance = 0.03
         Task { [weak self] in
             let r = await scanner.scan()
-            self?.finish(r)
+            // A scanner that was stopped (and maybe replaced by a resumed one) no longer counts.
+            guard let self, self.scanner === scanner else { return }
+            self.finish(r)
         }
     }
 
+    /// Stops the scan and discards it (see `stop` to keep what it has read).
     func cancel() {
         guard isScanning else { return }
         scanner?.cancel()
+        scanner = nil
         timer?.invalidate()
         timer = nil
         state = .cancelled
+    }
+
+    /// Stops the scan but keeps what it has read so far (saved, like finished results), so it can
+    /// be looked at now and resumed later. Folders being read at that moment count as unread.
+    func stop() {
+        guard isScanning, let scanner else { return }
+        scanner.cancel()
+        timer?.invalidate()
+        timer = nil
+        refresh()  // everything read up to now
+        let read = scanner.readSoFar
+        hardLinks = scanner.hardLinks
+        self.scanner = nil
+        elapsedBefore += Date().timeIntervalSince(segmentStart)
+        progress = read.progress
+        state = .stopped
+        result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
+                            fileCount: read.progress.files, dirCount: read.progress.dirs,
+                            unreadableCount: read.unreadableCount + userSkipped.count,
+                            unreadable: read.unreadable + userSkipped,
+                            duration: elapsedBefore, date: Date(), appliedFilter: appliedFilter, isComplete: false)
+        unreadFolderCount = unreadFolders().count
+        applyCurrentFilters()
+        save()
+    }
+
+    /// The folders a stopped scan hadn't read yet, with their paths.
+    private func unreadFolders() -> [(FileNode, String)] {
+        var pending: [(FileNode, String)] = []
+        func collect(_ n: FileNode, _ p: String) {
+            guard n.isDirectory, n.flags.contains(.scanning) else { return }
+            if n.children.isEmpty {
+                pending.append((n, p))
+            } else {
+                let prefix = p == "/" ? "/" : p + "/"
+                for c in n.children { collect(c, prefix + c.name) }
+            }
+        }
+        collect(root, path)
+        return pending
+    }
+
+    /// Carries on a stopped scan, reading the folders it hadn't read yet.
+    func resume() {
+        guard state == .stopped else { return }
+        let pending = unreadFolders()
+        let earlier = result?.unreadable.filter { $0.reason != .skipped } ?? []
+        let earlierCount = (result?.unreadableCount ?? 0) - userSkipped.count
+        scanner = Scanner(resuming: root, pending: pending, isVolume: isVolume, filter: prefs.filter,
+                          progress: progress, unreadableCount: max(earlierCount, earlier.count),
+                          unreadable: earlier, hardLinks: hardLinks)
+        result = nil
+        state = .scanning
+        // Folders hidden in the meantime are skipped, as when they're hidden mid-scan.
+        func skipHidden(_ n: FileNode) {
+            guard n.isDirectory, n.flags.contains(.scanning) else { return }
+            if n.flags.contains(.excluded) { skip(n); return }
+            for c in n.children { skipHidden(c) }
+        }
+        skipHidden(root)
+        begin()
     }
 
     private func tick() {
         guard let scanner else { return }
         progress = scanner.snapshot
         // Refresh sooner the first time so something shows up right away.
-        let interval = treeVersion < 2 ? 0.3 : Self.refreshInterval
+        let interval = treeVersion < 2 ? 0.3 : refreshInterval
         if Date().timeIntervalSince(lastRefresh) >= interval { refresh() }
     }
 
@@ -154,6 +257,15 @@ final class ScanSession: Identifiable {
     /// Live scan: a skipped folder was un-ignored, so read whatever of it hasn't been reached yet.
     func unskip(_ node: FileNode) {
         scanner?.unskip(node.path)
+    }
+
+    /// Skip This Folder: stops reading a folder that's taking a long time (the rest of the scan
+    /// goes on). Unlike hiding it, this is just for this scan; it's listed with the folders that
+    /// couldn't be read, and a Rescan of the folder around it reads it later.
+    func skipFolder(_ path: String) {
+        guard isScanning, let scanner, !userSkipped.contains(where: { $0.path == path }) else { return }
+        userSkipped.append(UnreadableFolder(path: path, reason: .skipped))
+        scanner.skip(path)
     }
 
     /// After the scan: stops tracking a skip root, and says whether anything under it was left
@@ -192,6 +304,23 @@ final class ScanSession: Identifiable {
         }
     }
 
+    /// A stopped scan: a folder that hadn't been (fully) read was rescanned and replaced by
+    /// `node`, so its ancestors may be done now too. If that was the last of it, the results are
+    /// complete.
+    func didReadFully(_ node: FileNode) {
+        guard state == .stopped, node.parent?.flags.contains(.scanning) == true else { return }
+        node.flags.insert(.scanning)  // so complete() takes it off and counts it for the parent
+        complete(node)
+        unreadFolderCount = unreadFolders().count
+        if !root.flags.contains(.scanning), let r = result {
+            state = .done
+            if isVolume { addUnaccountedSpace() }
+            result = ScanResult(root: root, rootPath: path, isVolume: isVolume, fileCount: root.fileCount,
+                                dirCount: r.dirCount, unreadableCount: r.unreadableCount, unreadable: r.unreadable,
+                                duration: r.duration, date: r.date, appliedFilter: appliedFilter)
+        }
+    }
+
     private func finish(_ r: ScanResult?) {
         timer?.invalidate()
         timer = nil
@@ -202,15 +331,18 @@ final class ScanSession: Identifiable {
             return
         }
         refresh()  // the workers are done, so this takes everything that's left
+        scanner = nil
+        elapsedBefore += Date().timeIntervalSince(segmentStart)
         root.flags.remove(.scanning)  // only matters for an empty folder
         root.applyFilters(prefs.filter, onlyDirty: true)  // bring root.size up to date
         if isVolume { addUnaccountedSpace() }
         root.markDirty()
-        if let scanner { progress = scanner.snapshot }
+        progress = ScanProgress(files: r.fileCount, dirs: r.dirCount, bytes: root.size)
         result = ScanResult(root: root, rootPath: path, isVolume: isVolume,
-                            fileCount: r.fileCount, dirCount: r.dirCount, unreadableCount: r.unreadableCount,
-                            unreadable: r.unreadable,
-                            duration: r.duration, date: r.date, appliedFilter: appliedFilter)
+                            fileCount: r.fileCount, dirCount: r.dirCount,
+                            unreadableCount: r.unreadableCount + userSkipped.count,
+                            unreadable: r.unreadable + userSkipped,
+                            duration: elapsedBefore, date: r.date, appliedFilter: appliedFilter)
         state = .done
         applyCurrentFilters()
         RecentsStore.shared.record(path: path, size: root.size, fileCount: root.fileCount, date: r.date)

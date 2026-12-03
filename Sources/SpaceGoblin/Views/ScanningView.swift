@@ -10,7 +10,7 @@ struct ScanProgressBar: View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             Text("Scanning").fontWeight(.semibold)
-            Text("\(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) · \(Fmt.duration(Date().timeIntervalSince(session.start)))")
+            Text("\(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) · \(Fmt.duration(session.elapsed))")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .fixedSize()
@@ -26,14 +26,17 @@ struct ScanProgressBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)  // gives way first in a narrow window
                 .help(p.currentPath)
+            if p.currentPathItems != nil {
+                SkipFolderButton(model: model, path: p.currentPath)
+            }
             Button("Show Progress") { Preferences.shared.scanDisplay = .progress }
                 .controlSize(.small)
                 .fixedSize()
                 .help("Switch to the progress screen while scanning")
-            Button("Cancel Scan", role: .cancel) { model.cancelScan() }
+            Button("Stop Scan") { model.stopScan() }
                 .controlSize(.small)
                 .fixedSize()
-                .help("Stop scanning and discard these results")
+                .help("Stop scanning and keep what’s been read so far (you can resume later)")
         }
         .font(.callout)
         .lineLimit(1)
@@ -76,7 +79,7 @@ struct ScanProgressView: View {
                 stat("Files", Fmt.count(p.files))
                 stat("Folders", Fmt.count(p.dirs))
                 stat("Size", Fmt.size(p.bytes))
-                stat("Elapsed", Fmt.duration(Date().timeIntervalSince(session.start)))
+                stat("Elapsed", Fmt.duration(session.elapsed))
             }
 
             Text(p.currentLabel)
@@ -85,11 +88,15 @@ struct ScanProgressView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 560)
+            if p.currentPathItems != nil {
+                SkipFolderButton(model: model, path: p.currentPath)
+            }
 
             HStack(spacing: 12) {
                 Button("Show Live Map") { Preferences.shared.scanDisplay = .liveMap }
                     .help("Watch the map build up as folders are read")
-                Button("Cancel Scan", role: .cancel) { model.cancelScan() }
+                Button("Stop Scan") { model.stopScan() }
+                    .help("Stop scanning and keep what’s been read so far (you can resume later)")
             }
             .controlSize(.large)
             .padding(.top, 6)
@@ -140,5 +147,59 @@ extension ScanProgress {
         let path = Fmt.abbreviate(currentPath)
         guard let n = currentPathItems else { return path }
         return "\(path) — \(Fmt.count(n)) items so far"
+    }
+}
+
+/// Skips the folder that's been taking a while to read (shown next to its name).
+struct SkipFolderButton: View {
+    let model: WindowModel
+    let path: String
+
+    var body: some View {
+        Button("Skip This Folder") { model.skipFolder(path) }
+            .controlSize(.small)
+            .fixedSize()
+            .help("Stop reading “\((path as NSString).lastPathComponent)” and go on with the rest of the scan. It’s listed with the folders that couldn’t be read; rescan the folder around it to read it later.")
+    }
+}
+
+/// Shown under the map when a scan was stopped before it finished.
+struct StoppedScanBar: View {
+    let model: WindowModel
+    let session: ScanSession
+
+    var body: some View {
+        let p = session.progress
+        HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill").foregroundStyle(.orange)
+            Text("Scan stopped").fontWeight(.semibold)
+            Group {
+                if let f = session.fractionDone {
+                    Text("\(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) read (about \(Fmt.percent(Int64(f * 1000), of: 1000))) · \(Fmt.count(session.unreadFolderCount)) folders not read yet")
+                } else {
+                    Text("\(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) read · \(Fmt.count(session.unreadFolderCount)) folders not read yet")
+                }
+            }
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Start Over") { model.rescanAll() }
+                .controlSize(.small)
+                .fixedSize()
+                .help("Discard these results and scan again from the beginning")
+            Button("Resume Scan") { model.resumeScan() }
+                .controlSize(.small)
+                .keyboardShortcut(.defaultAction)
+                .fixedSize()
+                .help("Read the folders this scan hadn’t got to yet")
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 }

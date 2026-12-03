@@ -7,6 +7,26 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.11.0 (build 15) — 2026-12-02
+
+- **Stop and resume scans.** Cancel Scan is now **Stop Scan**: it keeps everything read so far
+  and shows the map, with **Resume Scan** (reads only the folders that weren't finished) and
+  **Start Over**. Stopped scans are kept for 24 hours like finished ones; quitting during a scan
+  stops and saves it so it can be resumed later.
+- **Skip This Folder.** When one folder is taking a long time, skip it from the progress strip
+  or by right-clicking it. It's listed with the unreadable folders as "Skipped" (this scan only;
+  Rescan it later to read it).
+- **Finished folders come alive mid-scan.** In the live map, folders still being read are muted;
+  each one turns full-color as soon as it's done, and can then be selected, zoomed into and
+  right-clicked while the rest of the scan continues.
+- **Faster live map.** New **Live Map Updates** option: **Fast** (default, up to 5 times a
+  second) or **Calm** (about every ¾ s). Updates slow down on their own when the map is
+  expensive to draw, so scanning isn't held up.
+- **List sidebar.** The List toolbar button (⌥⌘L) opens a sortable list of the items in the
+  current view with their sizes. Click a row to select it on the map; double-click and
+  right-click work like they do on the map.
+- **Ignore is now Hide** (menu, right-click and Settings), and "Clear List" is **Unhide All**.
+
 ## 2.10.0 (build 14) — 2026-12-02
 
 - **Huge folders no longer look stuck.** The file count and size now go up while a folder is

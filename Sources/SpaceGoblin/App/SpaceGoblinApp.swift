@@ -78,14 +78,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.alertStyle = .warning
             if running.count == 1 {
                 alert.messageText = "Quit while “\(running[0].displayName)” is still scanning?"
-                alert.informativeText = "The scan will stop and its progress will be lost. Finished results are kept for 24 hours."
+                alert.informativeText = "The scan will stop. What it has read so far is kept for 24 hours, and you can resume it from the Home screen."
             } else {
                 alert.messageText = "Quit while \(running.count) scans are still running?"
-                alert.informativeText = "The scans will stop and their progress will be lost. Finished results are kept for 24 hours."
+                alert.informativeText = "The scans will stop. What they’ve read so far is kept for 24 hours, and you can resume them from the Home screen."
             }
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")
-            return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+            // Keep what they've read, so they can be resumed next time.
+            for s in running {
+                s.stop()
+                s.save(wait: true)
+            }
+            return .terminateNow
         }
     }
 
@@ -149,7 +155,8 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .undoRedo) {}
         CommandGroup(replacing: .pasteboard) {}
         CommandGroup(replacing: .textEditing) {}
-        // No View menu (see AppDelegate): there's no toolbar or sidebar to show or hide.
+        // No View menu (see AppDelegate): the toolbar can't be hidden, and the list beside the
+        // map is in the Navigate menu.
         CommandGroup(replacing: .toolbar) {}
         CommandGroup(replacing: .sidebar) {}
 
@@ -167,6 +174,9 @@ struct AppCommands: Commands {
 
         CommandMenu("Navigate") {
             let inTreemap = model?.isInteractive == true
+            Toggle("Show List", isOn: Bindable(Preferences.shared).showList)
+                .keyboardShortcut("l", modifiers: [.command, .option])
+            Divider()
             Button("Zoom In") { model?.zoomIntoSelection() }
                 .keyboardShortcut(.downArrow, modifiers: .command)
                 .disabled(!inTreemap || model?.selection?.isDirectory != true)
@@ -193,11 +203,11 @@ struct AppCommands: Commands {
             Button("Rescan Selection") { if let s = model?.selection { model?.rescan(s) } }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(!inTreemap || model?.selection == nil || model?.isScanning == true)
-            Button("Cancel Scan") { model?.cancelScan() }
+            Button("Stop Scan") { model?.stopScan() }
                 .keyboardShortcut(".")
                 .disabled(model?.screen != .treemap || model?.isScanning != true)
             Divider()
-            Button("Ignore Selection") { if let s = model?.selection { model?.ignore(s) } }
+            Button("Hide Selection") { if let s = model?.selection { model?.ignore(s) } }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(!inTreemap || model?.selection == nil)
         }

@@ -28,6 +28,27 @@ enum ScanDisplay: String, CaseIterable, Identifiable {
     }
 }
 
+/// How often the live map redraws during a scan.
+enum LiveUpdates: String, CaseIterable, Identifiable {
+    /// Several times a second, as new folders come in.
+    case fast
+    /// About once a second.
+    case calm
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .fast: "Fast"
+        case .calm: "Calm"
+        }
+    }
+    var interval: TimeInterval {
+        switch self {
+        case .fast: 0.2
+        case .calm: 0.75
+        }
+    }
+}
+
 /// App-wide settings, persisted in UserDefaults and shared by all windows.
 @Observable @MainActor
 final class Preferences {
@@ -37,6 +58,9 @@ final class Preferences {
 
     var colorMode: ColorMode { didSet { defaults.set(colorMode.rawValue, forKey: "colorMode") } }
     var scanDisplay: ScanDisplay { didSet { defaults.set(scanDisplay.rawValue, forKey: "scanDisplay") } }
+    var liveUpdates: LiveUpdates { didSet { defaults.set(liveUpdates.rawValue, forKey: "liveUpdates") } }
+    /// The list of the current folder's items, beside the map.
+    var showList: Bool { didSet { defaults.set(showList, forKey: "showList") } }
     var showHoverInfo: Bool { didSet { defaults.set(showHoverInfo, forKey: "showHoverInfo") } }
     var animateZoom: Bool { didSet { defaults.set(animateZoom, forKey: "animateZoom") } }
     var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
@@ -55,6 +79,8 @@ final class Preferences {
         ])
         colorMode = ColorMode(rawValue: d.string(forKey: "colorMode") ?? "") ?? .folder
         scanDisplay = ScanDisplay(rawValue: d.string(forKey: "scanDisplay") ?? "") ?? .liveMap
+        liveUpdates = LiveUpdates(rawValue: d.string(forKey: "liveUpdates") ?? "") ?? .fast
+        showList = d.bool(forKey: "showList")
         showHoverInfo = d.bool(forKey: "showHoverInfo")
         animateZoom = d.bool(forKey: "animateZoom")
         hideHidden = d.bool(forKey: "hideHidden")

@@ -40,7 +40,10 @@ enum TreemapRenderer {
     private static let darkText = styles(dark: true)
     private static let lightText = styles(dark: false)
 
-    static func render(items: [TreemapItem], size: CGSize, scale: CGFloat, mode: ColorMode) -> CGImage? {
+    /// `settled`: per item, whether everything in it has been read. Items that aren't (during a
+    /// scan, or after one was stopped) are drawn muted: desaturated and a little darker, so they
+    /// read as provisional, and each turns full color as soon as it's done.
+    static func render(items: [TreemapItem], size: CGSize, scale: CGFloat, mode: ColorMode, settled: [Bool]? = nil) -> CGImage? {
         let pw = Int((size.width * scale).rounded()), ph = Int((size.height * scale).rounded())
         guard pw > 0, ph > 0,
               let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
@@ -56,8 +59,8 @@ enum TreemapRenderer {
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        for item in items {
-            draw(item, in: ctx, mode: mode)
+        for (i, item) in items.enumerated() {
+            draw(item, in: ctx, mode: mode, muted: settled.map { !$0[i] } ?? false)
         }
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
@@ -68,11 +71,11 @@ enum TreemapRenderer {
         return CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)
     }
 
-    private static func draw(_ item: TreemapItem, in ctx: CGContext, mode: ColorMode) {
+    private static func draw(_ item: TreemapItem, in ctx: CGContext, mode: ColorMode, muted: Bool) {
         let r = item.rect
         switch item.kind {
         case .directory:
-            let fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode)
+            let fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode).muted(muted)
             let path = roundedPath(r, radius: item.depth == 0 ? 5 : 4)
             ctx.addPath(path)
             ctx.setFillColor(fill.cg())
@@ -99,7 +102,7 @@ enum TreemapRenderer {
             }
 
         case .file:
-            let fill = Palette.fileFill(colorIndex: item.colorIndex, category: item.category, mode: mode)
+            let fill = Palette.fileFill(colorIndex: item.colorIndex, category: item.category, mode: mode).muted(muted)
             if r.width >= 14 && r.height >= 14 {
                 let f = min(30, r.width * 0.3, r.height * 0.3, max(9, min(r.width, r.height) * 0.12)).rounded()
                 let doc = CGMutablePath()
@@ -146,9 +149,9 @@ enum TreemapRenderer {
             }
 
         case .aggregate:
-            let base: RGB = mode == .folder
+            let base: RGB = (mode == .folder
                 ? Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth + 1, mode: mode)
-                : Palette.folderGray.mix(.white, 0.25)
+                : Palette.folderGray.mix(.white, 0.25)).muted(muted)
             let path = roundedPath(r, radius: 3)
             ctx.addPath(path)
             ctx.setFillColor(base.cg())

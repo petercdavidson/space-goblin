@@ -231,6 +231,11 @@ struct SessionCard: View {
                         .controlSize(.small)
                         Text("Scanning · \(Fmt.count(p.files)) files · \(Fmt.size(p.bytes)) so far")
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    } else if session.isStopped, let r = session.result {
+                        Text("Stopped · \(Fmt.size(r.root.size)) · \(Fmt.count(r.root.fileCount)) files so far")
+                            .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        Text("Stopped \(Fmt.relative(r.date)) · \(Fmt.count(session.unreadFolderCount)) folders not read yet")
+                            .font(.caption).foregroundStyle(.tertiary)
                     } else if let r = session.result {
                         Text("\(Fmt.size(r.root.size)) · \(Fmt.count(r.root.fileCount)) files")
                             .font(.callout).foregroundStyle(.secondary).monospacedDigit()
@@ -261,7 +266,10 @@ struct SessionCard: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Open") { open() }
-            Button(session.isScanning ? "Restart Scan" : "Rescan") { rescan() }
+            if session.isStopped {
+                Button("Resume Scan") { session.resume() }
+            }
+            Button(session.isScanning ? "Restart Scan" : session.isStopped ? "Start Over" : "Rescan") { rescan() }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: session.path)]) }
             Divider()
             Button(session.isScanning ? "Cancel Scan" : "Close Results") { close() }
@@ -280,6 +288,10 @@ struct SessionBadge: View {
                 Label(session.fractionDone.map { "Scanning " + Fmt.percent(Int64($0 * 1000), of: 1000) } ?? "Scanning",
                       systemImage: "hourglass")
                     .foregroundStyle(.tint)
+            } else if session.isStopped {
+                Label(session.fractionDone.map { "Stopped at " + Fmt.percent(Int64($0 * 1000), of: 1000) } ?? "Scan stopped",
+                      systemImage: "pause.circle.fill")
+                    .foregroundStyle(.orange)
             } else {
                 Label("Results ready", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -366,10 +378,10 @@ struct LocationTile: View {
                     .scaleEffect(hovering ? 1.06 : 1)
                     .overlay(alignment: .bottomTrailing) {
                         if let session {
-                            Image(systemName: session.isScanning ? "hourglass.circle.fill" : "checkmark.circle.fill")
+                            Image(systemName: session.isScanning ? "hourglass.circle.fill" : session.isStopped ? "pause.circle.fill" : "checkmark.circle.fill")
                                 .font(.system(size: 17))
                                 .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, session.isScanning ? Color.accentColor : Color.green)
+                                .foregroundStyle(.white, session.isScanning ? Color.accentColor : session.isStopped ? Color.orange : Color.green)
                                 .offset(x: 3, y: 3)
                         }
                     }

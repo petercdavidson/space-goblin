@@ -22,6 +22,8 @@ struct UnreadableFolder: Sendable, Hashable {
         /// ENOENT / ENOTDIR: removed or replaced between listing and reading.
         case vanished
         case other
+        /// Skipped with Skip This Folder while it was being read.
+        case skipped
 
         init(errno e: Int32) {
             switch e {
@@ -49,6 +51,8 @@ struct ScanResult: @unchecked Sendable {
     let duration: TimeInterval
     let date: Date
     let appliedFilter: FilterOptions
+    /// False for a scan that was stopped before it finished (some folders weren't read yet).
+    var isComplete = true
 }
 
 /// Multi-threaded directory scanner. Worker threads pull directories off a shared stack,
@@ -96,9 +100,11 @@ final class Scanner: @unchecked Sendable {
     private let skipPaths: Set<String>
     private let myUID = getuid()
 
-    private struct Inode: Hashable { let dev: Int32; let ino: UInt64 }
+    struct Inode: Hashable { let dev: Int32; let ino: UInt64 }
     private let inodeLock = NSLock()
     private var seenInodes = Set<Inode>()
+    /// Resumed scans: the folders still to read (instead of starting at the root).
+    private var initialStack: [(FileNode, String)]?
 
     /// The folder each worker is reading right now (by worker slot), with its counts so far.
     private struct InFlight {
@@ -129,19 +135,8 @@ final class Scanner: @unchecked Sendable {
         self.live = live
         let mounts = Scanner.mountPoints()
         isVolume = mounts.contains(p)
-        var skip = mounts
-        skip.remove(p)
-        // These never hold user data and can be huge or slow (devfs, autofs).
-        skip.formUnion(["/dev", "/net", "/home", "/System/Volumes"])
-        skip.remove(p)
-        skipPaths = skip
-        if isVolume,
-           let v = try? URL(fileURLWithPath: p).resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]),
-           let total = v.volumeTotalCapacity {
-            estimatedTotal = max(0, Int64(total) - VolumeInfo.freeSpace(v))
-        } else {
-            estimatedTotal = nil
-        }
+        skipPaths = Scanner.skipPaths(for: p, mounts: mounts)
+        estimatedTotal = isVolume ? Scanner.usedSpace(onVolume: p) : nil
 
         var st = stat()
         if lstat(p, &st) == 0 {
@@ -160,6 +155,52 @@ final class Scanner: @unchecked Sendable {
         } else {
             root = nil
         }
+    }
+
+    /// Carries on a stopped live scan: reads the folders in `pending` (unread folders of the
+    /// existing tree under `root`), counting on from `progress` and the unreadable folders so far.
+    init(resuming root: FileNode, pending: [(FileNode, String)], isVolume: Bool, filter: FilterOptions,
+         progress: ScanProgress, unreadableCount: Int, unreadable: [UnreadableFolder], hardLinks: Set<Inode>) {
+        rootPath = root.name  // the root node's name is its full path
+        self.root = root
+        self.isVolume = isVolume
+        self.filter = filter
+        live = true
+        skipPaths = Scanner.skipPaths(for: rootPath, mounts: Scanner.mountPoints())
+        estimatedTotal = isVolume ? Scanner.usedSpace(onVolume: rootPath) : nil
+        initialStack = pending
+        self.progress = ScanProgress(files: progress.files, dirs: progress.dirs, bytes: progress.bytes)
+        self.unreadable = unreadableCount
+        unreadableList = unreadable
+        seenInodes = hardLinks
+    }
+
+    /// Other mount points, plus places that never hold user data and can be huge or slow.
+    private static func skipPaths(for p: String, mounts: Set<String>) -> Set<String> {
+        var skip = mounts
+        skip.formUnion(["/dev", "/net", "/home", "/System/Volumes"])  // devfs, autofs
+        skip.remove(p)
+        return skip
+    }
+
+    /// Bytes in use on a volume (the target for a disk scan's progress bar).
+    static func usedSpace(onVolume p: String) -> Int64? {
+        guard let v = try? URL(fileURLWithPath: p).resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]),
+              let total = v.volumeTotalCapacity else { return nil }
+        return max(0, Int64(total) - VolumeInfo.freeSpace(v))
+    }
+
+    /// Counts and unreadable folders of the folders read so far (not counting reads in progress),
+    /// for keeping a stopped scan's results.
+    var readSoFar: (progress: ScanProgress, unreadableCount: Int, unreadable: [UnreadableFolder]) {
+        lock.lock(); defer { lock.unlock() }
+        return (ScanProgress(files: progress.files, dirs: progress.dirs, bytes: progress.bytes), unreadable, unreadableList)
+    }
+
+    /// Hard links counted so far (so a resumed scan doesn't count them again).
+    var hardLinks: Set<Inode> {
+        inodeLock.lock(); defer { inodeLock.unlock() }
+        return seenInodes
     }
 
     /// Progress for display: finished folders plus what's been read so far of the ones in
@@ -249,7 +290,7 @@ final class Scanner: @unchecked Sendable {
         guard let root else { return nil }
 
         if root.kind == .directory {
-            stack = [(root, rootPath)]
+            stack = initialStack ?? [(root, rootPath)]
             let workers = max(2, min(ProcessInfo.processInfo.activeProcessorCount, 8))
             inFlight = Array(repeating: nil, count: workers)
             let group = DispatchGroup()

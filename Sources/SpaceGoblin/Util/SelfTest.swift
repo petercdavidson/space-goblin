@@ -33,15 +33,16 @@ enum SelfTest {
             var sawPartial = false
             var blocked = true
             while m.isScanning {
-                if let r = m.root, r.flags.contains(.scanning), let d = r.children.first(where: \.isDirectory) {
+                if let r = m.root, r.flags.contains(.scanning),
+                   let d = r.children.first(where: { $0.isDirectory && $0.flags.contains(.scanning) }) {
                     sawPartial = true
-                    // The map is look-only while it's building.
+                    // A folder still being read can't be zoomed into (its layout keeps moving).
                     m.zoom(into: d)
-                    if m.focus !== r || m.isInteractive { blocked = false }
+                    if m.focus !== r { blocked = false; m.navigate(to: r) }
                 }
                 await wait(0.05)
             }
-            check(blocked, "no zooming while the scan builds the map")
+            check(blocked, "no zooming into a folder that's still being read")
             guard let root = m.result?.root else { print("scan failed"); exit(1) }
             print("scanned \(root.path): \(root.fileCount) files, \(root.size) bytes")
             print("  (partial tree visible during scan: \(sawPartial); live scan took \(Fmt.duration(m.result?.duration ?? 0)))")
@@ -169,6 +170,52 @@ enum SelfTest {
                 } else {
                     check(false, "saved results decode")
                 }
+            }
+
+            // Stopping keeps what was read; the saved copy comes back stopped; resuming finishes
+            // it with the same totals as a full scan.
+            do {
+                Scanner.testEntryDelay = 300
+                guard let s = ScanSession(path: path) else { print("can't scan"); exit(1) }
+                s.begin()
+                await wait(0.6)
+                // Mid-scan, a folder that's been read in full can be zoomed into; one that's still
+                // being read can't.
+                let mz = WindowModel()
+                mz.show(s)
+                if let done = s.root.children.first(where: { $0.isDirectory && !$0.flags.contains(.scanning) && $0.fileCount > 0 }),
+                   let busy = s.root.children.first(where: { $0.isDirectory && $0.flags.contains(.scanning) }) {
+                    mz.zoom(into: busy)
+                    let blockedBusy = mz.focus === s.root
+                    mz.zoom(into: done)
+                    check(blockedBusy && mz.focus === done, "mid-scan: zoom into a finished folder, not one still being read")
+                    mz.navigate(to: s.root)
+                } else {
+                    print("  (no finished and unfinished folders side by side to test zooming)")
+                }
+                s.stop()
+                Scanner.testEntryDelay = 0
+                let partial = s.result
+                check(s.isStopped && partial?.isComplete == false && s.unreadFolderCount > 0,
+                      "stop keeps partial results (\(Fmt.count(partial?.fileCount ?? 0)) files, \(s.unreadFolderCount) folders unread)")
+                await wait(0.5)  // the stopped workers must not change anything
+                check(s.result?.fileCount == partial?.fileCount && s.isStopped, "nothing changes after stopping")
+                if let r = s.result, let l = try? ScanArchive.decode(Data(ScanArchive.encode(r))) {
+                    let restored = ScanSession(restoring: l)
+                    check(restored.isStopped && restored.unreadFolderCount == s.unreadFolderCount
+                          && restored.root.size == s.root.size, "a stopped scan is saved and restored as stopped")
+                    restored.resume()
+                    while restored.isScanning { await wait(0.05) }
+                    check(restored.result?.isComplete == true && restored.root.size == root.size
+                          && restored.root.fileCount == root.fileCount && consistent(restored.root),
+                          "resuming a restored scan finishes it (\(restored.root.size) / \(restored.root.fileCount))")
+                }
+                s.resume()
+                check(s.isScanning, "resume restarts the scan")
+                while s.isScanning { await wait(0.05) }
+                check(s.result?.isComplete == true && s.root.size == root.size && s.root.fileCount == root.fileCount
+                      && consistent(s.root) && !anyFlag(s.root, [.scanning]),
+                      "resumed scan matches a full scan (\(s.root.size) / \(s.root.fileCount))")
             }
 
             // A huge folder on a slow drive (simulated with a pause per entry): the progress line

@@ -1,17 +1,19 @@
 import CryptoKit
 import Foundation
 
-/// Finished scans saved in Space Goblin's own Caches folder, so their results are still there
+/// Finished (or stopped) scans saved in Space Goblin's own Caches folder, so their results are still there
 /// after a quit, for `ScanArchive.lifetime`. Nothing outside that folder is ever written.
 ///
 /// Format (LZFSE-compressed): a header, then the tree depth-first. Each node is its kind, flags,
 /// name, size, modification time and (directories) child count. Directory sizes, file counts and
-/// filtering are recomputed on load.
+/// filtering are recomputed on load. A stopped scan keeps the `.scanning` flag on the folders it
+/// hadn't finished reading, so it can be resumed.
 enum ScanArchive {
     static let lifetime: TimeInterval = 24 * 60 * 60
 
     private static let magic: UInt32 = 0x5347_5343  // "SGSC"
-    private static let formatVersion: UInt8 = 1
+    /// 2 added the "complete" byte (version 1 files are read as complete).
+    private static let formatVersion: UInt8 = 2
 
     /// Off for the developer flags (--selftest, --bench, --snapshot), so they start clean and
     /// leave the saved scans alone.
@@ -41,18 +43,19 @@ enum ScanArchive {
         let unreadable: [UnreadableFolder]
         let duration: TimeInterval
         let date: Date
+        let isComplete: Bool
     }
 
     // MARK: Saving
 
-    /// Encodes the finished result on the calling (main) thread, then compresses and writes it
-    /// in the background.
+    /// Encodes the result on the calling (main) thread, then compresses and writes it in the
+    /// background (or right away with `wait`, when the app is quitting).
     @MainActor
-    static func save(_ r: ScanResult) {
+    static func save(_ r: ScanResult, wait: Bool = false) {
         guard enabled else { return }
         let bytes = encode(r)
         let url = fileURL(for: r.rootPath)
-        DispatchQueue.global(qos: .utility).async {
+        let write = {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let data = try (Data(bytes) as NSData).compressed(using: .lzfse) as Data
@@ -61,6 +64,7 @@ enum ScanArchive {
                 NSLog("Space Goblin: couldn’t save scan of %@: %@", r.rootPath, error.localizedDescription)
             }
         }
+        if wait { write() } else { DispatchQueue.global(qos: .utility).async(execute: write) }
     }
 
     /// The uncompressed archive. Must run where nothing is changing the tree (the main thread).
@@ -81,7 +85,8 @@ enum ScanArchive {
         }
         w.f64(r.duration)
         w.f64(r.date.timeIntervalSinceReferenceDate)
-        encode(r.root, into: &w)
+        w.u8(r.isComplete ? 1 : 0)
+        encode(r.root, partial: !r.isComplete, into: &w)
         return w.bytes
     }
 
@@ -90,15 +95,15 @@ enum ScanArchive {
         try? FileManager.default.removeItem(at: fileURL(for: path))
     }
 
-    private static func encode(_ n: FileNode, into w: inout Writer) {
+    private static func encode(_ n: FileNode, partial: Bool, into w: inout Writer) {
         w.u8(n.kind.rawValue)
-        w.u8(n.flags.subtracting([.excluded, .dirty, .scanning]).rawValue)
+        w.u8(n.flags.subtracting(partial ? [.excluded, .dirty] : [.excluded, .dirty, .scanning]).rawValue)
         w.string(n.name)
         w.uint(Int(max(0, n.size)))
         w.int(Int64(n.modified))
         if n.kind == .directory {
             w.uint(n.children.count)
-            for c in n.children { encode(c, into: &w) }
+            for c in n.children { encode(c, partial: partial, into: &w) }
         }
     }
 
@@ -131,7 +136,9 @@ enum ScanArchive {
     static func decode(_ data: Data) throws -> Loaded {
         try data.withUnsafeBytes { raw in
             var r = Reader(bytes: raw.bindMemory(to: UInt8.self))
-            guard try r.u32() == magic, try r.u8() == formatVersion else { throw Reader.Failure() }
+            guard try r.u32() == magic else { throw Reader.Failure() }
+            let version = try r.u8()
+            guard version == 1 || version == formatVersion else { throw Reader.Failure() }
             let path = try r.string()
             let isVolume = try r.u8() != 0
             let fileCount = try r.uint()
@@ -144,10 +151,12 @@ enum ScanArchive {
             }
             let duration = try r.f64()
             let date = Date(timeIntervalSinceReferenceDate: try r.f64())
+            let isComplete = version == 1 ? true : try r.u8() != 0
             let root = try decodeNode(&r, parent: nil)
             guard root.name == path else { throw Reader.Failure() }
             return Loaded(path: path, root: root, isVolume: isVolume, fileCount: fileCount, dirCount: dirCount,
-                          unreadableCount: unreadableCount, unreadable: unreadable, duration: duration, date: date)
+                          unreadableCount: unreadableCount, unreadable: unreadable, duration: duration, date: date,
+                          isComplete: isComplete)
         }
     }
 

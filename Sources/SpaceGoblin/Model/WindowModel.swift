@@ -27,6 +27,8 @@ final class WindowModel {
     var selection: FileNode?
     var hover: HoverState?
     var toast: Toast?
+    /// Color index of each top-level item on the map (and of its small-items cell), for the list.
+    var mapColors: (byNode: [ObjectIdentifier: Int], others: Int?) = ([:], nil)
 
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored weak var treemapView: TreemapNSView?
@@ -45,7 +47,7 @@ final class WindowModel {
     var isScanning: Bool { session?.isScanning == true }
     /// During a live disk scan, the bytes in use on the disk (the treemap's full size), unless
     /// the "Still scanning" block is hidden.
-    var scanEstimate: Int64? { isScanning && !prefs.hideUnscanned ? session?.estimate : nil }
+    var scanEstimate: Int64? { session?.isPartial == true && !prefs.hideUnscanned ? session?.estimate : nil }
 
     var title: String {
         switch screen {
@@ -106,6 +108,24 @@ final class WindowModel {
         close(s)
     }
 
+    /// Stops the running scan but keeps what it has read (it can be resumed).
+    func stopScan() {
+        guard let s = session, s.isScanning else { return }
+        s.stop()
+        showToast("Scan stopped · Resume it any time in the next 24 hours", systemImage: "pause.circle")
+    }
+
+    func resumeScan() {
+        guard let s = session, s.isStopped else { return }
+        s.resume()
+    }
+
+    /// Skip This Folder (see `ScanSession.skipFolder`).
+    func skipFolder(_ path: String) {
+        session?.skipFolder(path)
+        showToast("Skipping “\((path as NSString).lastPathComponent)”", systemImage: "forward")
+    }
+
     /// Forgets a session's results (stopping it if it's still scanning).
     func close(_ s: ScanSession) {
         store.close(s)
@@ -140,14 +160,15 @@ final class WindowModel {
 
     // MARK: - Navigation
 
-    /// Clicking, zooming and other actions on the map wait for the scan to finish, since the
-    /// layout keeps shifting until then. Hovering still works.
-    var isInteractive: Bool { screen == .treemap && !isScanning }
+    /// The map can be navigated, including during a scan. Zooming into a folder that's still
+    /// being read waits until it's done, since its layout keeps shifting until then.
+    var isInteractive: Bool { screen == .treemap }
 
     var canZoomOut: Bool { isInteractive && focus?.parent != nil }
 
     func zoom(into node: FileNode) {
-        guard isInteractive, node.isDirectory, node !== focus else { return }
+        guard isInteractive, node.isDirectory, node !== focus,
+              !isScanning || !node.flags.contains(.scanning) else { return }
         focus = node
         selection = nil
         hover = nil
@@ -212,6 +233,7 @@ final class WindowModel {
         case .zoomIn: zoom(into: node)
         case .rescan: rescan(node)
         case .ignore: ignore(node)
+        case .skip: skipFolder(node.path)
         case .copyPath:
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(node.path, forType: .string)
@@ -228,7 +250,7 @@ final class WindowModel {
         guard !node.isRoot else { return }
         prefs.ignore(node.path)
         session?.skip(node)  // mid-scan: don't bother reading it
-        showToast("Ignoring “\(node.displayName)”", systemImage: "eye.slash")
+        showToast("Hiding “\(node.displayName)” · Undo in the Hide menu", systemImage: "eye.slash")
     }
 
     /// `skippedParts`: the folder was ignored mid-scan, so parts of it were never read.
@@ -258,6 +280,7 @@ final class WindowModel {
 
     private func replace(_ old: FileNode, in parent: FileNode, with new: FileNode, skippedParts: Bool) {
         let focusPath = focus?.path
+        let wasPartial = old.flags.contains(.scanning)
         new.name = old.name
         new.flags = old.flags.subtracting([.excluded, .skipped, .scanning]).union(new.flags.intersection([.unreadable]))
         new.parent = parent
@@ -273,6 +296,7 @@ final class WindowModel {
             u.size = max(0, u.size - (new.size - old.size))
         }
         adjust(from: parent, size: new.size - old.size, files: new.fileCount - old.fileCount)
+        if wasPartial { session?.didReadFully(new) }
         if let fp = focusPath, focus?.isSelfOrDescendant(of: old) == true {
             focus = root?.descendant(atPath: fp) ?? new
         }

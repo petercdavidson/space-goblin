@@ -56,8 +56,14 @@ struct TreemapScreen: View {
                 }
             if let s = model.session, s.isScanning {
                 ScanProgressBar(model: model, session: s)
+            } else if let s = model.session, s.isStopped {
+                StoppedScanBar(model: model, session: s)
             }
             StatusBar(model: model)
+        }
+        .inspector(isPresented: Binding(get: { prefs.showList }, set: { prefs.showList = $0 })) {
+            ItemList(model: model)
+                .inspectorColumnWidth(min: 220, ideal: 300, max: 520)
         }
     }
 }
@@ -82,6 +88,7 @@ struct TreemapRepresentable: NSViewRepresentable {
         v.onZoomIn = { [weak model] node in model?.zoom(into: node) }
         v.onZoomOut = { [weak model] in model?.zoomOut() }
         v.onAction = { [weak model] action, node in model?.perform(action, on: node) }
+        v.onLayout = { [weak model] colors, others in model?.mapColors = (colors, others) }
         model.treemapView = v
         return v
     }
@@ -185,7 +192,12 @@ struct OptionsMenu: View {
             Picker("While Scanning", selection: $prefs.scanDisplay) {
                 ForEach(ScanDisplay.allCases) { Text($0.title).tag($0) }
             }
+            Picker("Live Map Updates", selection: $prefs.liveUpdates) {
+                Text("Fast (several times a second)").tag(LiveUpdates.fast)
+                Text("Calm (about once a second)").tag(LiveUpdates.calm)
+            }
             Divider()
+            Toggle("Show List", isOn: $prefs.showList)
             Toggle("Show Info on Hover", isOn: $prefs.showHoverInfo)
             Toggle("Animate Zooming", isOn: $prefs.animateZoom)
             Divider()
@@ -208,7 +220,7 @@ struct IgnoreMenu: View {
 
     var body: some View {
         Menu {
-            Section("Ignore") {
+            Section("Hide") {
                 Toggle("Free Space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & System Space", isOn: $prefs.hideUnaccounted)
                 Toggle("Still Scanning Space", isOn: $prefs.hideUnscanned)
@@ -216,7 +228,7 @@ struct IgnoreMenu: View {
                 Toggle("Restricted Files", isOn: $prefs.hideRestricted)
             }
             if !prefs.ignoredPaths.isEmpty {
-                Section("Ignored Items") {
+                Section("Items You’ve Hidden") {
                     ForEach(prefs.ignoredPaths, id: \.self) { path in
                         Toggle(Fmt.abbreviate(path), isOn: Binding(
                             get: { true },
@@ -226,12 +238,12 @@ struct IgnoreMenu: View {
                 }
             }
             Divider()
-            Button("Clear List") { prefs.clearIgnored() }
+            Button("Unhide All") { prefs.clearIgnored() }
                 .disabled(prefs.ignoredPaths.isEmpty)
         } label: {
-            Label("Ignore", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
+            Label("Hide", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
         }
-        .help(activeCount > 0 ? "\(activeCount) ignore rule(s) active" : "Hide free space, hidden files, restricted files or specific items")
+        .help(activeCount > 0 ? "\(activeCount) hide rule(s) on" : "Hide free space, hidden files, restricted files or specific items")
     }
 
     private var activeCount: Int {
@@ -260,7 +272,7 @@ struct HoverOverlay: View {
                     if y + h > geo.size.height - 8 { y = p.y - h - 14 }
                     return max(8, y)
                 }()
-                HoverCard(item: hover.item, focus: model.focus)
+                HoverCard(item: hover.item, focus: model.focus, stopped: model.session?.isStopped == true)
                     .fixedSize()
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
                     .offset(x: x, y: y)
@@ -273,6 +285,8 @@ struct HoverOverlay: View {
 struct HoverCard: View {
     let item: TreemapItem
     let focus: FileNode?
+    /// The scan was stopped before it finished, so unread parts won't be read unless it's resumed.
+    var stopped = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -309,7 +323,7 @@ struct HoverCard: View {
                 if item.kind == .unaccounted {
                     GridRow(alignment: .top) {
                         label("Includes")
-                        Text("Folders that couldn’t be read (or were ignored mid-scan), plus system space no folder shows: swap, local Time Machine snapshots and other system volumes.")
+                        Text("Folders that couldn’t be read (or were skipped or hidden mid-scan), plus system space no folder shows: swap, local Time Machine snapshots and other system volumes.")
                             .frame(width: 230, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -341,7 +355,10 @@ struct HoverCard: View {
         let f = item.node.flags
         if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) || f.contains(.scanning) {
             HStack(spacing: 6) {
-                if f.contains(.scanning) { badge("Still scanning", "hourglass", .tint) }
+                if f.contains(.scanning) {
+                    if stopped { badge("Not fully read", "pause.circle", .orange) }
+                    else { badge("Still scanning", "hourglass", .tint) }
+                }
                 if f.contains(.unreadable) { badge("No access", "lock.fill", .orange) }
                 else if f.contains(.restricted) { badge("Owned by another user", "lock", .secondary) }
                 if f.contains(.hidden) { badge("Hidden", "eye.slash", .secondary) }
@@ -367,7 +384,7 @@ struct HoverCard: View {
         case .freeSpace:
             Image(systemName: "internaldrive").font(.system(size: 24)).foregroundStyle(.secondary)
         case .unscanned:
-            Image(systemName: "hourglass").font(.system(size: 22)).foregroundStyle(.secondary)
+            Image(systemName: stopped ? "pause.circle" : "hourglass").font(.system(size: 22)).foregroundStyle(.secondary)
         case .unaccounted:
             Image(systemName: "lock.fill").font(.system(size: 22)).foregroundStyle(.secondary)
         case .aggregate:
@@ -381,7 +398,7 @@ struct HoverCard: View {
         switch item.kind {
         case .aggregate: "\(Fmt.count(item.aggregateCount)) smaller items"
         case .freeSpace: "Free Space"
-        case .unscanned: "Still scanning"
+        case .unscanned: stopped ? "Not read yet" : "Still scanning"
         case .unaccounted: "Unreadable & System"
         default: item.node.displayName
         }
@@ -401,7 +418,9 @@ struct HoverCard: View {
         switch item.kind {
         case .aggregate: "in \(item.node.displayName)"
         case .freeSpace: "Available on \(item.node.root.displayName)"
-        case .unscanned: inProgress.isEmpty ? "Space in use that hasn’t been read yet" : "Reading " + inProgress
+        case .unscanned:
+            stopped ? "The scan was stopped before it got to this space"
+                : inProgress.isEmpty ? "Space in use that hasn’t been read yet" : "Reading " + inProgress
         case .unaccounted: "In use on \(item.node.root.displayName), but not visible to the scan"
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
         case .file:
@@ -495,6 +514,7 @@ struct UnreadableList: View {
         case .permissions: "Restricted by permissions"
         case .vanished: "Removed during the scan"
         case .other: "Other errors"
+        case .skipped: "Skipped during the scan"
         }
     }
 
@@ -508,6 +528,8 @@ struct UnreadableList: View {
             "Usually temporary or cache folders that were deleted between being listed and being read. Harmless."
         case .other:
             "These couldn’t be opened for another reason, such as a disk or network error."
+        case .skipped:
+            "You skipped these with Skip This Folder while they were being read. To read one now, right-click the folder that holds it and choose Rescan."
         }
     }
 }

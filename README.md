@@ -70,15 +70,20 @@ the app from Dropbox don't need the certificate.
   and Zoom Out buttons.
 - **Zoom in** by double-clicking a folder, pressing Return, ⌘↓, or pinching out. **Zoom out**
   with Esc, ⌘↑, pinching in, or the mouse back button. Zooming is animated.
-- **Right-click menu**: Quick Look, Show in Finder, Zoom In, Rescan, Ignore, and Copy Path.
+- **Right-click menu**: Quick Look, Show in Finder, Zoom In, Rescan, Hide, and Copy Path (plus
+  Skip This Folder for a folder still being read).
+- **List** (toolbar button or ⌥⌘L): a sidebar on the right listing the items in the current view
+  with their sizes, sortable by name or size. Clicking a row selects it on the map;
+  double-click and right-click work as they do on the map.
 - **Read-only by design**: Space Goblin never creates, modifies, moves, or deletes files, or
   changes their metadata. Use Show in Finder to act on what you find.
 - **Space** toggles Quick Look for the selection.
 - **Options (gear) menu**: color by Folder or by File Type (with a legend of totals per type),
-  hover info on/off, animation on/off, Rescan, Show in Finder.
-- **Ignore menu**: hide Free Space, Hidden Files, or Restricted Files (owned by another
-  user, e.g. system files). Items you ignore via right-click are listed there and can be
-  restored individually or with Clear List. Settings persist and are also in Settings (⌘,).
+  hover info on/off, animation on/off, live map updates (Fast/Calm), Show List, Rescan, Show in Finder.
+- **Hide menu**: hide Free Space, Hidden Files, or Restricted Files (owned by another
+  user, e.g. system files). Items you hide via right-click are listed there and can be
+  unhidden one at a time or with Unhide All. Hidden items are left out of the map and its
+  totals and aren't read by later scans. Settings persist and are also in Settings (⌘,).
 
 **Scanner**
 - Multi-threaded `getattrlistbulk` walker (names and sizes come back in batches, so network
@@ -86,20 +91,25 @@ the app from Dropbox don't need the certificate.
   size on disk (matches `du`), counts hard links once, and skips other mounted volumes and APFS
   system-volume duplicates.
 - **While scanning**, choose (Options → While Scanning, or Settings) between:
-  - **Live Map** (default): the treemap laid out from everything read so far, refreshing about
-    every ¾ s with a quick crossfade. It shifts as the scan goes and ends up as the final map.
-    Folders sit to the upper left; free space and, on disk scans, a dotted **Still scanning**
-    block sit in the lower right. It's grayed out and look-only until the scan finishes: hover
-    works, but clicking and zooming wait so nothing moves out from under you. **Hide Unscanned**
-    on the progress strip (or Ignore → Still Scanning Space) leaves the Still scanning block out,
-    so what's been read fills the map.
+  - **Live Map** (default): the treemap laid out from everything read so far. **Live Map
+    Updates** (Options or Settings) is **Fast** (up to 5 times a second) or **Calm** (about every
+    ¾ s); either way it slows down on its own if drawing the map takes long, so the scan isn't
+    held up. Folders still being read are drawn in muted colors; a folder turns full-color as
+    soon as everything inside it has been read, and then it can be selected, zoomed into and
+    right-clicked while the rest of the scan goes on. Free space and, on disk scans, a dotted
+    **Still scanning** block sit in the lower right (Hide → Still Scanning Space leaves it out).
   - **Progress**: a progress bar with files, folders, size, elapsed time and the current path.
   Switch mid-scan with **Show Progress** / **Show Live Map**.
 - A progress strip under the live map shows files, size, elapsed time, % (for disks), and the
-  current path, with **Cancel Scan** (⌘.). Counts include folders still being read; a folder
+  current path, with **Stop Scan** (⌘.). Counts include folders still being read; a folder
   that takes more than a couple of seconds (e.g. a huge render folder on a slow server) is
-  shown with how many of its items have been read so far. Cancel, or ignoring that folder,
-  stops it partway.
+  shown with how many of its items have been read so far, with a **Skip This Folder** button.
+  A skipped folder is listed with the unreadable folders as "Skipped" for this scan only; Rescan
+  it later to read it.
+- **Stopping keeps what was read.** A stopped scan shows its map so far (unread folders muted)
+  with **Resume Scan**, which picks up the folders that weren't finished, and **Start Over**.
+  Stopped scans are kept for 24 hours like finished ones, and quitting during a scan stops and
+  saves it.
 
 ## Project layout
 

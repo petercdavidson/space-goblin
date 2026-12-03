@@ -4,7 +4,7 @@ import Quartz
 /// Space Goblin is read-only: no action here may create, modify, move, or delete files,
 /// or change their metadata (including "last opened" dates). Leave that to the Finder.
 enum TreemapAction: Int {
-    case quickLook, reveal, zoomIn, rescan, ignore, copyPath
+    case quickLook, reveal, zoomIn, rescan, ignore, copyPath, skip
 }
 
 final class TreemapNSView: NSView {
@@ -13,6 +13,10 @@ final class TreemapNSView: NSView {
     var onZoomIn: ((FileNode) -> Void)?
     var onZoomOut: (() -> Void)?
     var onAction: ((TreemapAction, FileNode) -> Void)?
+    /// After each layout: the color index of each top-level item, and of the small-items cell
+    /// (for the list beside the map).
+    var onLayout: (([ObjectIdentifier: Int], Int?) -> Void)?
+    private var lastColors: ([ObjectIdentifier: Int], Int?) = ([:], nil)
 
     private(set) var root: FileNode?
     private(set) var selection: FileNode?
@@ -43,9 +47,14 @@ final class TreemapNSView: NSView {
     private var displayLink: CADisplayLink?
     /// True while a zoom animation runs (clicks and hover wait for it).
     private var isZooming: Bool { transition != nil }
-    /// The tree is still growing (a live scan): clicking and zooming are off because the layout
-    /// keeps moving. Hover and the context menu still work.
+    /// The tree is still growing (a live scan). Folders still being read are grayed out and
+    /// can't be clicked or zoomed into, since their layout keeps moving; finished ones can.
     private(set) var isScanning = false
+    /// How long the last layout + render took.
+    private(set) var lastRebuildTime: TimeInterval = 0
+    /// How long redrawing the map has been taking lately (any window). Live-scan refreshes are
+    /// spaced out to a few times this, so a big map doesn't keep the app busy redrawing.
+    @MainActor static var recentRenderCost: TimeInterval = 0
     private var scanEstimate: Int64?
 
     override var isFlipped: Bool { true }
@@ -108,13 +117,51 @@ final class TreemapNSView: NSView {
             return
         }
         items = TreemapLayout.build(root: root, bounds: bounds, scanEstimate: scanEstimate)
-        image = TreemapRenderer.render(items: items, size: bounds.size, scale: scale, mode: colorMode)
+        let t0 = CFAbsoluteTimeGetCurrent()
+        image = TreemapRenderer.render(items: items, size: bounds.size, scale: scale, mode: colorMode,
+                                       settled: root.flags.contains(.scanning) ? items.map(isSettled) : nil)
+        lastRebuildTime = CFAbsoluteTimeGetCurrent() - t0
+        var colors: [ObjectIdentifier: Int] = [:]
+        var others: Int?
+        for it in items where it.parent == -1 {
+            switch it.kind {
+            case .directory, .file: colors[ObjectIdentifier(it.node)] = it.colorIndex
+            case .aggregate: others = it.colorIndex
+            default: break
+            }
+        }
+        if colors != lastColors.0 || others != lastColors.1 {
+            lastColors = (colors, others)
+            DispatchQueue.main.async { [weak self] in self?.onLayout?(colors, others) }
+        }
+        if isScanning {
+            Self.recentRenderCost = max(lastRebuildTime, Self.recentRenderCost * 0.8)
+        }
+        if ProcessInfo.processInfo.environment["SG_TRACE"] != nil {
+            print(String(format: "rebuild: %d items in %.1fms", items.count, lastRebuildTime * 1000))
+        }
         layoutSize = bounds.size
         layoutScale = scale
         hoverIndex = nil
         updateSelectionIndex()
         needsDisplay = true
     }
+
+    /// Whether everything in an item has been read, so it's drawn in full color (and, during a
+    /// scan, can be clicked and zoomed into) while the rest of the scan goes on.
+    private func isSettled(_ item: TreemapItem) -> Bool {
+        switch item.kind {
+        case .directory, .aggregate: return !item.node.flags.contains(.scanning)
+        case .file:
+            guard let p = item.node.parent, p !== root else { return true }
+            return !p.flags.contains(.scanning)
+        case .freeSpace, .unaccounted: return true
+        case .unscanned: return false
+        }
+    }
+
+    /// During a live scan only finished items respond to clicks; a stopped scan's map is all usable.
+    private func isActionable(_ item: TreemapItem) -> Bool { !isScanning || isSettled(item) }
 
     private func updateSelectionIndex() {
         guard let selection else { selectionIndex = nil; return }
@@ -154,19 +201,9 @@ final class TreemapNSView: NSView {
         if let image {
             drawImage(image, in: CGRect(origin: .zero, size: layoutSize), ctx: ctx)
         }
-        // While a scan is still running, the map is drawn desaturated and a little dimmer, so
-        // it reads as provisional. Hover highlights below stay at full strength.
-        // It snaps to full color the moment the scan is complete.
-        if isScanning {
-            ctx.saveGState()
-            ctx.setBlendMode(.saturation)
-            ctx.setFillColor(CGColor(gray: 0.5, alpha: 0.65))
-            ctx.fill(bounds)
-            ctx.setBlendMode(.normal)
-            ctx.setFillColor(Palette.background.cg(0.22))
-            ctx.fill(bounds)
-            ctx.restoreGState()
-        }
+        // Folders not fully read yet are drawn desaturated and a little dimmer (baked into the
+        // image by `rebuild`), so they read as provisional; each snaps to full color as soon as
+        // everything in it has been read.
         if let i = selectionIndex, i < items.count {
             let r = items[i].rect.insetBy(dx: -1, dy: -1)
             let path = CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)
@@ -328,9 +365,9 @@ final class TreemapNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard !isZooming, !isScanning else { return }
+        guard !isZooming else { return }
         let p = convert(event.locationInWindow, from: nil)
-        let idx = itemIndex(at: p)
+        let idx = itemIndex(at: p).flatMap { isActionable(items[$0]) ? $0 : nil }
         if event.clickCount == 2, let idx {
             let item = items[idx]
             switch item.kind {
@@ -348,21 +385,20 @@ final class TreemapNSView: NSView {
 
     override func otherMouseDown(with event: NSEvent) {
         // Mouse "back" button zooms out.
-        if event.buttonNumber == 3 { if !isScanning { onZoomOut?() } } else { super.otherMouseDown(with: event) }
+        if event.buttonNumber == 3 { onZoomOut?() } else { super.otherMouseDown(with: event) }
     }
 
     override func magnify(with event: NSEvent) {
-        guard !isScanning else { return }
         if event.phase == .began { magnifyAccumulator = 0 }
         magnifyAccumulator += event.magnification
         if magnifyAccumulator > 0.35 {
             magnifyAccumulator = -10  // one zoom per gesture
             let p = convert(event.locationInWindow, from: nil)
-            if let idx = itemIndex(at: p), let root {
+            if let idx = itemIndex(at: p), isActionable(items[idx]), let root {
                 // Zoom one level towards the item under the pointer.
                 var node: FileNode? = items[idx].node
                 while let n = node, n.parent !== root { node = n.parent }
-                if let n = node, n.isDirectory, n !== root { onZoomIn?(n) }
+                if let n = node, n.isDirectory, n !== root, !isScanning || !n.flags.contains(.scanning) { onZoomIn?(n) }
             }
         } else if magnifyAccumulator < -0.35 && magnifyAccumulator > -5 {
             magnifyAccumulator = -10
@@ -379,11 +415,10 @@ final class TreemapNSView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard !isScanning else { super.keyDown(with: event); return }
         switch event.keyCode {
         case 49: toggleQuickLook()  // space
         case 36, 76:  // return / enter
-            if let s = selection, s.isDirectory, s !== root { onZoomIn?(s) }
+            if let s = selection, s.isDirectory, s !== root, !isScanning || !s.flags.contains(.scanning) { onZoomIn?(s) }
         case 53: onZoomOut?()  // escape
         case 123 where plainArrow(event): moveSelection(.left)
         case 124 where plainArrow(event): moveSelection(.right)
@@ -405,7 +440,7 @@ final class TreemapNSView: NSView {
         guard let root else { return }
         let candidates = items.indices.filter {
             let it = items[$0]
-            return (it.kind == .directory || it.kind == .file) && it.node.parent === root
+            return (it.kind == .directory || it.kind == .file) && it.node.parent === root && isActionable(it)
         }
         guard !candidates.isEmpty else { return }
         // Start from the top-level item that holds the selection (it may be deeper down).
@@ -452,8 +487,8 @@ final class TreemapNSView: NSView {
         let item = items[idx]
         guard item.kind == .file || item.kind == .directory || item.kind == .aggregate else { return nil }
         let node = item.node
-        // While scanning the layout keeps moving, so a selection outline would wander off.
-        if !isScanning { onSelect?(node) }
+        let actionable = isActionable(item)
+        if actionable { onSelect?(node) }
 
         let menu = NSMenu()
         let title = item.kind == .aggregate
@@ -476,9 +511,12 @@ final class TreemapNSView: NSView {
         add("Quick Look", .quickLook, symbol: "eye")
         add("Show in Finder", .reveal, symbol: "folder")
         menu.addItem(.separator())
-        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: !isScanning && node.isDirectory && node !== root)
+        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: actionable && item.kind != .file && node.isDirectory && node !== root)
         add("Rescan", .rescan, symbol: "arrow.clockwise", enabled: !isScanning)
-        add("Ignore", .ignore, symbol: "eye.slash", enabled: node !== root)
+        add("Hide", .ignore, symbol: "eye.slash", enabled: node !== root)
+        if isScanning && node.isDirectory && node.flags.contains(.scanning) && item.kind == .directory {
+            add("Skip This Folder", .skip, symbol: "forward", enabled: true)
+        }
         menu.addItem(.separator())
         add("Copy Path", .copyPath, symbol: "doc.on.doc")
         return menu

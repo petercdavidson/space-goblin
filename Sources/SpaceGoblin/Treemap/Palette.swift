@@ -27,6 +27,13 @@ struct RGB: Equatable {
     }
 
     var prefersDarkText: Bool { luminance > 0.36 }
+
+    /// For parts of the map not fully read yet: mostly gray, and a little darker.
+    func muted(_ on: Bool = true) -> RGB {
+        guard on else { return self }
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return mix(RGB(y, y, y), 0.65).mix(Palette.background, 0.22)
+    }
 }
 
 enum Palette {

@@ -73,6 +73,10 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 IgnoreMenu()
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button { prefs.showList.toggle() } label: { Label("List", systemImage: "sidebar.right") }
+                    .help(prefs.showList ? "Hide the list of items (⌥⌘L)" : "Show the items in this folder as a list (⌥⌘L)")
+            }
         }
     }
 }
@@ -132,17 +136,21 @@ struct SettingsView: View {
                 Picker("While scanning, show", selection: $prefs.scanDisplay) {
                     ForEach(ScanDisplay.allCases) { Text($0.title).tag($0) }
                 }
+                Picker("Live map updates", selection: $prefs.liveUpdates) {
+                    Text("Fast (several times a second)").tag(LiveUpdates.fast)
+                    Text("Calm (about once a second)").tag(LiveUpdates.calm)
+                }
                 Toggle("Show info when hovering", isOn: $prefs.showHoverInfo)
                 Toggle("Animate zooming", isOn: $prefs.animateZoom)
             }
-            Section("Ignore") {
+            Section("Hide") {
                 Toggle("Free space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
                 Toggle("Still-scanning space (while a disk scan runs)", isOn: $prefs.hideUnscanned)
                 Toggle("Hidden files", isOn: $prefs.hideHidden)
                 Toggle("Restricted files (owned by other users)", isOn: $prefs.hideRestricted)
                 if prefs.ignoredPaths.isEmpty {
-                    Text("No ignored items. Right-click an item in the treemap and choose Ignore.")
+                    Text("Nothing hidden. Right-click an item in the treemap and choose Hide.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(prefs.ignoredPaths, id: \.self) { path in
@@ -152,7 +160,7 @@ struct SettingsView: View {
                             Button("Remove") { prefs.unignore(path) }
                         }
                     }
-                    Button("Clear List") { prefs.clearIgnored() }
+                    Button("Unhide All") { prefs.clearIgnored() }
                 }
             }
         }
