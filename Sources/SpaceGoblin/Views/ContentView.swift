@@ -80,6 +80,16 @@ struct ContentView: View {
                 IgnoreMenu(model: model)
             }
             ToolbarItem(placement: .primaryAction) {
+                Button { model.rescanAll() } label: {
+                    Label(model.isScanning ? "Restart Scan" : "Rescan", systemImage: "arrow.clockwise")
+                }
+                .help(model.isScanning ? "Start this scan over (⌘R)" : "Scan “\(model.session.map { Fmt.abbreviate($0.path) } ?? "")” again (⌘R)")
+                .disabled(model.session == nil)
+                .toolbarContextMenu {
+                    [ClosureMenuItem(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }]
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button { prefs.showList.toggle() } label: { Label("List", systemImage: "sidebar.right") }
                     .help(prefs.showList ? "Hide the list of items (⌥⌘L)" : "Show the items in this folder as a list (⌥⌘L)")
                     .toolbarContextMenu {
@@ -376,20 +386,39 @@ private struct HideSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Free space", isOn: $prefs.hideFreeSpace)
-                Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
-                Toggle("Still-scanning space (while a disk scan runs)", isOn: $prefs.hideUnscanned)
-                Toggle("Hidden files", isOn: $prefs.hideHidden)
-                Toggle("Restricted files (owned by other users or the system)", isOn: $prefs.hideRestricted)
+                eye("Free space", $prefs.hideFreeSpace)
+                eye("Unreadable & system space (disk scans)", $prefs.hideUnaccounted)
+                eye("Still-scanning space (while a disk scan runs)", $prefs.hideUnscanned)
+                eye("Hidden files", $prefs.hideHidden)
+                eye("Restricted files (owned by other users or the system)", $prefs.hideRestricted)
             } header: {
                 Text("Hide in New Scans")
             } footer: {
-                Text("These are where new scans start. Scans that are already open or saved keep their own settings: change those, and unhide items you’ve hidden, from the Hide menu (the eye) in the scan’s toolbar.")
+                Text("An eye means it’s shown; click to hide it or show it again. These are where new scans start. Scans that are already open or saved keep their own settings: change those, and unhide items you’ve hidden, from the Hide menu (the eye) in the scan’s toolbar.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A row with an eye when the thing is shown (`hidden` off) and an empty space when it's
+    /// hidden, like layers in Adobe apps. Click anywhere on the row to switch.
+    private func eye(_ title: String, _ hidden: Binding<Bool>) -> some View {
+        Button { hidden.wrappedValue.toggle() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "eye")
+                    .frame(width: 22)
+                    .opacity(hidden.wrappedValue ? 0 : 1)
+                Text(title)
+                    .foregroundStyle(hidden.wrappedValue ? .secondary : .primary)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(hidden.wrappedValue ? "Hidden" : "Shown")
+        .help(hidden.wrappedValue ? "Hidden in new scans. Click to show." : "Shown in new scans. Click to hide.")
     }
 }
 

@@ -141,7 +141,6 @@ struct ItemList: View {
 
     @ViewBuilder private func menu(_ node: FileNode) -> some View {
         let scanningHere = model.isScanning && node.flags.contains(.scanning)
-        Button("Quick Look") { model.perform(.quickLook, on: node) }
         Button("Show in Finder") { model.perform(.reveal, on: node) }
         Divider()
         Button("Zoom In") { model.zoom(into: node) }

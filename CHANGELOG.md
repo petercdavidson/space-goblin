@@ -7,6 +7,20 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.19.0 (build 23) — 2026-12-04
+
+- **Rescan button in the toolbar**, to the right of the Hide (eye) button; the List button is
+  now last. While a scan runs it restarts the scan.
+- **The path in the toolbar highlights under the mouse** (like the Home and back buttons), so
+  you can see where a click goes. Its right-click menu adds **Rescan** for that folder.
+- **Hide uses eyes, like layers in Adobe apps:** an eye when something is shown, nothing when
+  it's hidden, instead of check marks (Hide menu) and switches (Settings → Hide). The menu's
+  top section is just **Hide**, and **Unhide All in This Scan** only appears when you've hidden
+  items.
+- **Size Boxes By comes before Color By** in the Options menu.
+- **Quick Look is gone from the right-click menus** (map and list). Space, ⌘Y and double-clicking
+  a file in the list still open it.
+
 ## 2.18.0 (build 22) — 2026-12-04
 
 - **Number of Files shows counts everywhere.** With Size Boxes By: Number of Files, the list

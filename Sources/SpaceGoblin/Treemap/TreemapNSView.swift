@@ -612,7 +612,6 @@ final class TreemapNSView: NSView {
             mi.isEnabled = enabled
             menu.addItem(mi)
         }
-        add("Quick Look", .quickLook, symbol: "eye")
         add("Show in Finder", .reveal, symbol: "folder")
         menu.addItem(.separator())
         add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: actionable && node.isDirectory && node !== root)

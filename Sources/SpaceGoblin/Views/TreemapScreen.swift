@@ -207,15 +207,39 @@ struct BreadcrumbBar: View {
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CrumbButtonStyle(highlights: !isLast))
         .help(node.path)
         .toolbarContextMenu {
-            [ClosureMenuItem("Show in Finder") { model.perform(.reveal, on: node) },
-             ClosureMenuItem("Copy Path") { model.perform(.copyPath, on: node) }]
+            let rescan = ClosureMenuItem("Rescan") { model.rescan(node) }
+            // A folder can't be rescanned while a scan runs (the whole location can: it restarts).
+            rescan.isEnabled = !model.isScanning || node.isRoot
+            return [ClosureMenuItem("Show in Finder") { model.perform(.reveal, on: node) },
+                    ClosureMenuItem("Copy Path") { model.perform(.copyPath, on: node) },
+                    .separator(),
+                    rescan]
         }
+    }
+}
+
+/// A path item: a faint rounded highlight under the mouse (darker while pressed) shows where a
+/// click goes, like the toolbar's buttons. The folder already shown (the last one) has none.
+private struct CrumbButtonStyle: ButtonStyle {
+    let highlights: Bool
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                if highlights && (hovering || configuration.isPressed) {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08))
+                }
+            }
+            .onHover { hovering = $0 }
     }
 }
 
@@ -246,15 +270,15 @@ struct OptionsMenuItems: View {
     @Bindable private var prefs = Preferences.shared
 
     var body: some View {
+        Picker("Size Boxes By", selection: $prefs.sizeBy) {
+            ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.inline)
+        Divider()
         Picker("Color By", selection: $prefs.colorMode) {
             ForEach(ColorMode.allCases) { mode in
                 Text(mode.title).tag(mode)
             }
-        }
-        .pickerStyle(.inline)
-        Divider()
-        Picker("Size Boxes By", selection: $prefs.sizeBy) {
-            ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.inline)
         Divider()
@@ -318,17 +342,19 @@ struct IgnoreMenuItems: View {
     }
 
     var body: some View {
-        Section("Hide in This Scan") {
-            Toggle("Free Space", isOn: rule(\.freeSpace))
-            Toggle("Unreadable & System Space", isOn: rule(\.unaccounted))
-            Toggle("Still Scanning Space", isOn: rule(\.unscanned))
-            Toggle("Hidden Files", isOn: rule(\.hidden))
-            Toggle("Restricted Files", isOn: rule(\.restricted))
+        // Like layers in Adobe apps: an eye means it's shown, no eye means it's hidden. Click to
+        // switch. (Hiding takes something away, so it isn't shown as a check mark or switch.)
+        Section("Hide") {
+            eye("Free Space", rule(\.freeSpace))
+            eye("Unreadable & System Space", rule(\.unaccounted))
+            eye("Still Scanning Space", rule(\.unscanned))
+            eye("Hidden Files", rule(\.hidden))
+            eye("Restricted Files", rule(\.restricted))
         }
         if let scan, !hiddenPaths.isEmpty {
             Section("Items You’ve Hidden in This Scan") {
                 ForEach(hiddenPaths, id: \.self) { path in
-                    Toggle(Fmt.abbreviate(path), isOn: Binding(
+                    eye(Fmt.abbreviate(path), Binding(
                         get: { true },
                         set: { if !$0 { prefs.unignore(path, in: scan) } }
                     ))
@@ -336,13 +362,37 @@ struct IgnoreMenuItems: View {
             }
         }
         Divider()
-        Button("Unhide All in This Scan") { if let scan { prefs.clearIgnored(in: scan) } }
-            .disabled(hiddenPaths.isEmpty)
+        if let scan, !hiddenPaths.isEmpty {
+            Button("Unhide All in This Scan") { prefs.clearIgnored(in: scan) }
+        }
         Button("Defaults for New Scans…") {
             SettingsTab.select(.hide)
             openSettings()
         }
     }
+
+    /// A menu item with an eye when the thing is shown (`hidden` off) and a blank space when it's hidden.
+    private func eye(_ title: String, _ hidden: Binding<Bool>) -> some View {
+        Button { hidden.wrappedValue.toggle() } label: {
+            Label { Text(title) } icon: { Image(nsImage: hidden.wrappedValue ? EyeIcon.blank : EyeIcon.eye) }
+        }
+    }
+}
+
+/// The eye for shown items in the Hide menu and Settings → Hide, and a blank the same size.
+enum EyeIcon {
+    static let eye: NSImage = {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        let img = NSImage(systemSymbolName: "eye", accessibilityDescription: "Shown")!.withSymbolConfiguration(config)!
+        img.isTemplate = true
+        return img
+    }()
+
+    static let blank: NSImage = {
+        let img = NSImage(size: eye.size)
+        img.isTemplate = true
+        return img
+    }()
 }
 
 // MARK: - Hover info
