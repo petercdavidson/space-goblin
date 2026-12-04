@@ -209,6 +209,7 @@ private struct AppearanceSettings: View {
                     ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
                 }
                 Toggle("Combine nested folders (a/b/c)", isOn: $prefs.combineChains)
+                Toggle("Show packages as files (.app, .photoslibrary…)", isOn: $prefs.packagesAsFiles)
                 AppearanceSlider(title: "Text size", value: $prefs.textScale, range: 0.7...1.6, step: 0.1,
                                  format: { "\(Int(($0 * 100).rounded()))%" })
                     .disabled(!prefs.showFileNames && prefs.folderNameDepth < 0)

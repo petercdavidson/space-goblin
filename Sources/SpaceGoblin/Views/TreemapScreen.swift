@@ -253,6 +253,7 @@ struct OptionsMenu: View {
                 ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
             }
             Toggle("Combine Nested Folders", isOn: $prefs.combineChains)
+            Toggle("Show Packages as Files", isOn: $prefs.packagesAsFiles)
             SettingsLink { Text("Rounding, Spacing, Text Size & File Types…") }
             Divider()
             Button("Zoom Out") { model.zoomOut() }.disabled(!model.canZoomOut)
@@ -477,6 +478,8 @@ struct HoverCard: View {
                 : inProgress.isEmpty ? "Space in use that hasn’t been read yet" : "Reading " + inProgress
         case .unaccounted: "In use on \(item.node.root.displayName), but not visible to the scan"
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
+        case .file where item.node.flags.contains(.package):
+            Preferences.shared.colorMode == .fileType ? "Package · " + Preferences.shared.fileTypes.name(item.category) : "Package"
         case .file:
             Preferences.shared.colorMode == .fileType ? Preferences.shared.fileTypes.name(item.category) : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")
         }

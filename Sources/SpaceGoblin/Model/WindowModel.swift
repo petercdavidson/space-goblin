@@ -170,7 +170,8 @@ final class WindowModel {
         guard isInteractive, node.isDirectory, node !== focus,
               !isScanning || !node.flags.contains(.scanning) else { return }
         // With Combine Nested Folders, go straight to the innermost folder of a chain.
-        if Preferences.shared.combineChains, let end = TreemapLayout.chainEnd(of: node, sizeBy: Preferences.shared.sizeBy),
+        if Preferences.shared.combineChains, let end = TreemapLayout.chainEnd(of: node, sizeBy: Preferences.shared.sizeBy,
+                                                                              packagesAsFiles: Preferences.shared.packagesAsFiles),
            !isScanning || !end.flags.contains(.scanning) {
             focus = end
         } else {

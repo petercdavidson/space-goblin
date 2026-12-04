@@ -307,6 +307,33 @@ enum SelfTest {
                 check(TreemapLayout.build(root: top, bounds: box, style: style).filter { $0.kind == .directory }.map(\.label) == ["a/b"],
                       "combining ignores .DS_Store")
 
+                // Show Packages as Files: a package is one file box, colored by its extension, and
+                // ends a combined-folder chain.
+                do {
+                    let t = FileNode(name: "t", kind: .directory)
+                    let w = FileNode(name: "w", kind: .directory)
+                    let pkg = FileNode(name: "Tool.app", kind: .directory)
+                    pkg.flags.insert(.package)
+                    let inner = FileNode(name: "inner.bin", kind: .file, size: 300)
+                    let loose = FileNode(name: "loose.txt", kind: .file, size: 300)
+                    w.parent = t; loose.parent = t; t.children = [w, loose]
+                    pkg.parent = w; w.children = [pkg]
+                    inner.parent = pkg; pkg.children = [inner]
+                    t.applyFilters(FilterOptions())
+                    var ps = TreemapStyle()
+                    ps.combineChains = true
+                    let asFolders = TreemapLayout.build(root: t, bounds: box, style: ps)
+                    check(asFolders.contains { $0.node === inner } && asFolders.first { $0.kind == .directory }?.label == "w/Tool.app",
+                          "packages are folders by default")
+                    ps.packagesAsFiles = true
+                    let asFiles = TreemapLayout.build(root: t, bounds: box, style: ps)
+                    let pi = asFiles.first { $0.node === pkg }
+                    check(pi?.kind == .file && pi?.category == ps.fileTypes.category(of: "app")
+                          && !asFiles.contains { $0.node === inner }
+                          && asFiles.first { $0.kind == .directory }?.label == "w",
+                          "show packages as files")
+                }
+
                 // Size by number of files: b's 3 files outweigh other.bin's 1 despite being smaller.
                 style = TreemapStyle()
                 style.sizeBy = .items

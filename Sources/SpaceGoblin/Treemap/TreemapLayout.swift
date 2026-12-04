@@ -81,11 +81,13 @@ enum TreemapLayout {
 
     /// For a folder that holds nothing but one other folder (and so on), the innermost folder of
     /// that chain; nil when the folder holds anything else. A chain can be just two folders.
-    static func chainEnd(of node: FileNode, sizeBy: SizeBy = .space) -> FileNode? {
+    /// With `packagesAsFiles`, a package ends the chain before it (it's drawn as a file).
+    static func chainEnd(of node: FileNode, sizeBy: SizeBy = .space, packagesAsFiles: Bool = false) -> FileNode? {
         var cur = node
         while true {
             let vis = visibleChildren(cur, sizeBy).filter { !isFinderClutter($0) }
-            guard vis.count == 1, let only = vis.first, only.kind == .directory, !only.isPseudo else { break }
+            guard vis.count == 1, let only = vis.first, only.kind == .directory, !only.isPseudo,
+                  !(packagesAsFiles && only.flags.contains(.package)) else { break }
             cur = only
         }
         return cur === node ? nil : cur
@@ -150,7 +152,7 @@ enum TreemapLayout {
         // Largest first, then still scanning and free space, which squarify leaves in the lower right.
         let rects = squarify(values, in: rect)
         for (i, raw) in rects.enumerated() {
-            let isFolder = i < shown.count && shown[i].kind == .directory
+            let isFolder = i < shown.count && shown[i].kind == .directory && !drawsAsFile(shown[i], style)
             let isFileLike = (i < shown.count && !isFolder) || i == aggIndex
             let g = isFileLike ? style.fileGap : style.boxGap
             let r = align(raw).insetBy(dx: g, dy: g)
@@ -185,13 +187,19 @@ enum TreemapLayout {
             switch child.kind {
             case .freeSpace, .unaccounted:
                 break  // handled above
+            case .directory where drawsAsFile(child, style):
+                // A package drawn as one file, colored by its own extension.
+                var item = TreemapItem(kind: .file, node: child, rect: r, depth: depth, colorIndex: ci,
+                                       category: category ?? style.fileTypes.category(of: child.fileExtension))
+                item.parent = parent
+                items.append(item)
             case .file:
                 var item = TreemapItem(kind: .file, node: child, rect: r, depth: depth, colorIndex: ci,
                                        category: category ?? style.fileTypes.category(of: child.fileExtension))
                 item.parent = parent
                 items.append(item)
             case .directory:
-                let end = style.combineChains ? chainEnd(of: child, sizeBy: by) : nil
+                let end = style.combineChains ? chainEnd(of: child, sizeBy: by, packagesAsFiles: style.packagesAsFiles) : nil
                 var cat: Int? = category ?? style.fileTypes.packageCategory(of: child)
                 if cat == nil, let end {
                     var n: FileNode? = end
@@ -221,6 +229,11 @@ enum TreemapLayout {
                 }
             }
         }
+    }
+
+    /// A package drawn as a single file (Show Packages as Files).
+    static func drawsAsFile(_ n: FileNode, _ style: TreemapStyle) -> Bool {
+        style.packagesAsFiles && n.kind == .directory && n.flags.contains(.package)
     }
 
     /// Snap to whole points so edges stay crisp.

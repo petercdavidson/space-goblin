@@ -7,6 +7,14 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.14.0 (build 18) — 2026-12-04
+
+- **Show packages as files.** New **Show Packages as Files** setting (Options menu, or Settings →
+  Map Appearance): packages like `.app`, `.photoslibrary` and `.bundle` are drawn as one file box,
+  colored by their own type, instead of a folder with their contents inside. Double-click one
+  for Quick Look; Zoom In (right-click, Return or ⌘↓) still opens it up. With Size Boxes By:
+  Number of Files, a package's box is still sized by the files inside it.
+
 ## 2.13.0 (build 17) — 2026-12-04
 
 - **Size boxes by number of files.** New **Size Boxes By** setting (Settings → General, or the

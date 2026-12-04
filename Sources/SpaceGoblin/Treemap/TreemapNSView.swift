@@ -160,6 +160,7 @@ final class TreemapNSView: NSView {
         switch item.kind {
         case .directory, .aggregate: return !item.node.flags.contains(.scanning)
         case .file:
+            if item.node.flags.contains(.scanning) { return false }  // a package drawn as a file
             guard let p = item.node.parent, p !== root else { return true }
             return !p.flags.contains(.scanning)
         case .freeSpace, .unaccounted: return true
@@ -522,7 +523,7 @@ final class TreemapNSView: NSView {
         add("Quick Look", .quickLook, symbol: "eye")
         add("Show in Finder", .reveal, symbol: "folder")
         menu.addItem(.separator())
-        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: actionable && item.kind != .file && node.isDirectory && node !== root)
+        add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: actionable && node.isDirectory && node !== root)
         add("Rescan", .rescan, symbol: "arrow.clockwise", enabled: !isScanning)
         add("Hide", .ignore, symbol: "eye.slash", enabled: node !== root)
         if isScanning && node.isDirectory && node.flags.contains(.scanning) && item.kind == .directory {

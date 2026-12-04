@@ -90,6 +90,9 @@ struct TreemapStyle: Equatable {
     var folderNameDepth = 0
     /// A folder that holds nothing but one other folder (and so on) is drawn as one box, "a/b/c".
     var combineChains = false
+    /// Packages (.app, .photoslibrary…) are drawn as single files instead of folders with
+    /// their contents inside. They can still be zoomed into from the menu or with Return.
+    var packagesAsFiles = false
     var sizeBy: SizeBy = .space
     var fileTypes: FileTypes = .standard
 
@@ -133,6 +136,7 @@ final class Preferences {
     var showFileNames: Bool { didSet { defaults.set(showFileNames, forKey: "showFileNames") } }
     var folderNameDepth: Int { didSet { defaults.set(folderNameDepth, forKey: "folderNameDepth") } }
     var combineChains: Bool { didSet { defaults.set(combineChains, forKey: "combineChains") } }
+    var packagesAsFiles: Bool { didSet { defaults.set(packagesAsFiles, forKey: "packagesAsFiles") } }
     var sizeBy: SizeBy { didSet { defaults.set(sizeBy.rawValue, forKey: "sizeBy") } }
     /// File-type categories for Color By File Type (Settings → File Types).
     var fileTypes: FileTypes {
@@ -185,6 +189,7 @@ final class Preferences {
         showFileNames = d.bool(forKey: "showFileNames")
         folderNameDepth = d.integer(forKey: "folderNameDepth")
         combineChains = d.bool(forKey: "combineChains")
+        packagesAsFiles = d.bool(forKey: "packagesAsFiles")
         listWidth = d.double(forKey: "listWidth")
         sizeBy = SizeBy(rawValue: d.string(forKey: "sizeBy") ?? "") ?? .space
         fileTypes = d.data(forKey: "fileTypes").flatMap { try? JSONDecoder().decode(FileTypes.self, from: $0) } ?? .standard
@@ -194,7 +199,7 @@ final class Preferences {
     var style: TreemapStyle {
         TreemapStyle(cornerRadius: cornerRadius, boxGap: boxGap, nestedPadding: nestedPadding, fileGap: fileGap,
                      textScale: textScale, showFileNames: showFileNames, folderNameDepth: folderNameDepth,
-                     combineChains: combineChains, sizeBy: sizeBy, fileTypes: fileTypes)
+                     combineChains: combineChains, packagesAsFiles: packagesAsFiles, sizeBy: sizeBy, fileTypes: fileTypes)
     }
 
     /// Puts rounding, spacing and text back the way they come.
@@ -207,6 +212,7 @@ final class Preferences {
         showFileNames = true
         folderNameDepth = 0
         combineChains = false
+        packagesAsFiles = false
     }
 
     var filter: FilterOptions {
