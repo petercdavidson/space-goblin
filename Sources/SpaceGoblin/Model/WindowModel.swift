@@ -129,6 +129,7 @@ final class WindowModel {
     /// Forgets a session's results (stopping it if it's still scanning).
     func close(_ s: ScanSession) {
         store.close(s)
+        prefs.clearIgnored(in: s.path)  // hidden items belong to the scan
         lastFocus[s.id] = nil
         if session === s {
             session = nil
@@ -254,8 +255,8 @@ final class WindowModel {
     }
 
     func ignore(_ node: FileNode) {
-        guard !node.isRoot else { return }
-        prefs.ignore(node.path)
+        guard !node.isRoot, let scan = session?.path else { return }
+        prefs.ignore(node.path, in: scan)
         session?.skip(node)  // mid-scan: don't bother reading it
         showToast("Hiding “\(node.displayName)” · Undo in the Hide menu", systemImage: "eye.slash")
     }

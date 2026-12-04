@@ -117,7 +117,6 @@ final class Preferences {
     var liveUpdates: LiveUpdates { didSet { defaults.set(liveUpdates.rawValue, forKey: "liveUpdates") } }
     /// The list of the current folder's items, beside the map.
     var showList: Bool { didSet { defaults.set(showList, forKey: "showList") } }
-    var showHoverInfo: Bool { didSet { defaults.set(showHoverInfo, forKey: "showHoverInfo") } }
     var animateZoom: Bool { didSet { defaults.set(animateZoom, forKey: "animateZoom") } }
     var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
     var hideRestricted: Bool { didSet { defaults.set(hideRestricted, forKey: "hideRestricted") } }
@@ -125,7 +124,8 @@ final class Preferences {
     var hideUnaccounted: Bool { didSet { defaults.set(hideUnaccounted, forKey: "hideUnaccounted") } }
     /// Live disk scans: leave out the "Still scanning" block so what's been read fills the map.
     var hideUnscanned: Bool { didSet { defaults.set(hideUnscanned, forKey: "hideUnscanned") } }
-    var ignoredPaths: [String] { didSet { defaults.set(ignoredPaths, forKey: "ignoredPaths") } }
+    /// Items hidden with Hide, per scan: scanned location → hidden paths in it.
+    var hiddenByScan: [String: [String]] { didSet { defaults.set(hiddenByScan, forKey: "hiddenByScan") } }
 
     // Map appearance (see `TreemapStyle`).
     var cornerRadius: Double { didSet { defaults.set(cornerRadius, forKey: "cornerRadius") } }
@@ -150,7 +150,6 @@ final class Preferences {
     private init() {
         let d = UserDefaults.standard
         d.register(defaults: [
-            "showHoverInfo": true,
             "animateZoom": true,
             "cornerRadius": TreemapStyle.defaultCornerRadius,
             "boxGap": TreemapStyle.defaultBoxGap,
@@ -165,14 +164,24 @@ final class Preferences {
         scanDisplay = ScanDisplay(rawValue: d.string(forKey: "scanDisplay") ?? "") ?? .liveMap
         liveUpdates = LiveUpdates(rawValue: d.string(forKey: "liveUpdates") ?? "") ?? .fast
         showList = d.bool(forKey: "showList")
-        showHoverInfo = d.bool(forKey: "showHoverInfo")
+        d.removeObject(forKey: "showHoverInfo")  // removed in 2.15: hover info is always on
         animateZoom = d.bool(forKey: "animateZoom")
         hideHidden = d.bool(forKey: "hideHidden")
         hideRestricted = d.bool(forKey: "hideRestricted")
         hideFreeSpace = d.bool(forKey: "hideFreeSpace")
         hideUnaccounted = d.bool(forKey: "hideUnaccounted")
         hideUnscanned = d.bool(forKey: "hideUnscanned")
-        ignoredPaths = d.stringArray(forKey: "ignoredPaths") ?? []
+        var byScan = d.dictionary(forKey: "hiddenByScan") as? [String: [String]] ?? [:]
+        // Before 2.15 hidden items applied to every scan. Give each one to the recent scans it's in.
+        if let old = d.stringArray(forKey: "ignoredPaths") {
+            for scan in RecentsStore.shared.items.map(\.path) {
+                let inScan = old.filter { Self.path($0, isInside: scan) }
+                if !inScan.isEmpty { byScan[scan, default: []].append(contentsOf: inScan.filter { !(byScan[scan] ?? []).contains($0) }) }
+            }
+            d.set(byScan, forKey: "hiddenByScan")
+            d.removeObject(forKey: "ignoredPaths")
+        }
+        hiddenByScan = byScan
         cornerRadius = d.double(forKey: "cornerRadius")
         boxGap = d.double(forKey: "boxGap")
         nestedPadding = d.double(forKey: "nestedPadding")
@@ -215,22 +224,34 @@ final class Preferences {
         packagesAsFiles = false
     }
 
-    var filter: FilterOptions {
+    /// The hide settings for the scan of `scan` (its own hidden items plus the app-wide toggles).
+    func filter(for scan: String) -> FilterOptions {
         FilterOptions(hideHidden: hideHidden, hideRestricted: hideRestricted,
-                      hideFreeSpace: hideFreeSpace, hideUnaccounted: hideUnaccounted, ignoredPaths: Set(ignoredPaths))
+                      hideFreeSpace: hideFreeSpace, hideUnaccounted: hideUnaccounted,
+                      ignoredPaths: Set(hiddenPaths(in: scan)))
     }
 
-    func ignore(_ path: String) {
-        guard !ignoredPaths.contains(path) else { return }
-        ignoredPaths.append(path)
+    /// Items hidden in the scan of `scan`.
+    func hiddenPaths(in scan: String) -> [String] { hiddenByScan[scan] ?? [] }
+
+    func ignore(_ path: String, in scan: String) {
+        guard !hiddenPaths(in: scan).contains(path) else { return }
+        hiddenByScan[scan, default: []].append(path)
     }
 
-    func unignore(_ path: String) {
-        ignoredPaths.removeAll { $0 == path }
+    func unignore(_ path: String, in scan: String) {
+        var list = hiddenPaths(in: scan)
+        list.removeAll { $0 == path }
+        hiddenByScan[scan] = list.isEmpty ? nil : list
     }
 
-    func clearIgnored() {
-        ignoredPaths.removeAll()
+    /// Unhides everything in one scan (also when the scan is closed).
+    func clearIgnored(in scan: String) {
+        hiddenByScan[scan] = nil
+    }
+
+    static func path(_ p: String, isInside scan: String) -> Bool {
+        p == scan || p.hasPrefix(scan == "/" ? "/" : scan + "/")
     }
 }
 

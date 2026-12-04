@@ -7,6 +7,22 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.15.0 (build 19) — 2026-12-04
+
+- **Hidden items belong to their scan.** Items you hide with Hide now only apply to the scan you
+  hid them in, instead of to every scan. The Hide menu lists and unhides just this scan's items;
+  Settings → Hide groups them by scan. They're kept when you rescan, and forgotten when you close
+  the scan. Items hidden before this version were given to each recent scan they're inside.
+- **Hover info is always on.** The Show Info on Hover setting is gone.
+- **Packages shown as files have square corners** (no folded corner), so they stand apart from
+  real files.
+- **"Protected by macOS privacy" with Full Disk Access on:** in the list of folders that couldn't
+  be read, these are now called "Protected by macOS" and explained as folders macOS keeps closed
+  even to apps with Full Disk Access (System Integrity Protection and some apps' private data),
+  without the Full Disk Access button.
+- **Who owns it:** the hover badge for restricted items now names the owner, e.g. "Owned by the
+  system (root)", instead of "Owned by another user".
+
 ## 2.14.0 (build 18) — 2026-12-04
 
 - **Show packages as files.** New **Show Packages as Files** setting (Options menu, or Settings →

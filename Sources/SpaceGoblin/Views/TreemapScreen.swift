@@ -242,7 +242,6 @@ struct OptionsMenu: View {
             }
             Divider()
             Toggle("Show List", isOn: $prefs.showList)
-            Toggle("Show Info on Hover", isOn: $prefs.showHoverInfo)
             Toggle("Animate Zooming", isOn: $prefs.animateZoom)
             Divider()
             Picker("Size Boxes By", selection: $prefs.sizeBy) {
@@ -271,7 +270,12 @@ struct OptionsMenu: View {
 }
 
 struct IgnoreMenu: View {
+    let model: WindowModel
     @Bindable private var prefs = Preferences.shared
+
+    /// Items hidden in this window's scan (hidden items belong to their scan).
+    private var scan: String? { model.session?.path }
+    private var hiddenPaths: [String] { scan.map { prefs.hiddenPaths(in: $0) } ?? [] }
 
     var body: some View {
         Menu {
@@ -282,19 +286,19 @@ struct IgnoreMenu: View {
                 Toggle("Hidden Files", isOn: $prefs.hideHidden)
                 Toggle("Restricted Files", isOn: $prefs.hideRestricted)
             }
-            if !prefs.ignoredPaths.isEmpty {
-                Section("Items You’ve Hidden") {
-                    ForEach(prefs.ignoredPaths, id: \.self) { path in
+            if let scan, !hiddenPaths.isEmpty {
+                Section("Items You’ve Hidden in This Scan") {
+                    ForEach(hiddenPaths, id: \.self) { path in
                         Toggle(Fmt.abbreviate(path), isOn: Binding(
                             get: { true },
-                            set: { if !$0 { prefs.unignore(path) } }
+                            set: { if !$0 { prefs.unignore(path, in: scan) } }
                         ))
                     }
                 }
             }
             Divider()
-            Button("Unhide All") { prefs.clearIgnored() }
-                .disabled(prefs.ignoredPaths.isEmpty)
+            Button("Unhide All in This Scan") { if let scan { prefs.clearIgnored(in: scan) } }
+                .disabled(hiddenPaths.isEmpty)
         } label: {
             Label("Hide", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
         }
@@ -302,7 +306,7 @@ struct IgnoreMenu: View {
     }
 
     private var activeCount: Int {
-        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideUnaccounted ? 1 : 0) + (prefs.hideUnscanned ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + prefs.ignoredPaths.count
+        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideUnaccounted ? 1 : 0) + (prefs.hideUnscanned ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + hiddenPaths.count
     }
 }
 
@@ -314,7 +318,7 @@ struct HoverOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            if Preferences.shared.showHoverInfo, let hover = model.hover {
+            if let hover = model.hover {
                 let p = hover.point
                 let w = cardSize.width, h = cardSize.height
                 let x: CGFloat = {
@@ -415,10 +419,22 @@ struct HoverCard: View {
                     else { badge("Still scanning", "hourglass", .tint) }
                 }
                 if f.contains(.unreadable) { badge("No access", "lock.fill", .orange) }
-                else if f.contains(.restricted) { badge("Owned by another user", "lock", .secondary) }
+                else if f.contains(.restricted) { badge(ownerText, "lock", .secondary) }
                 if f.contains(.hidden) { badge("Hidden", "eye.slash", .secondary) }
             }
         }
+    }
+
+    /// Who owns a restricted item. Most are owned by root: apps from the App Store or an
+    /// installer package, and system files.
+    private var ownerText: String {
+        var st = stat()
+        guard lstat(item.node.path, &st) == 0 else { return "Owned by another user" }
+        if st.st_uid == 0 { return "Owned by the system (root)" }
+        if let pw = getpwuid(st.st_uid), let name = String(validatingCString: pw.pointee.pw_name) {
+            return "Owned by \(name)"
+        }
+        return "Owned by another user"
     }
 
     private func badge(_ text: String, _ symbol: String, _ style: some ShapeStyle) -> some View {
@@ -507,6 +523,9 @@ struct UnreadableButton: View {
 struct UnreadableList: View {
     let result: ScanResult
     var onDone: () -> Void = {}
+    /// With Full Disk Access on, what macOS still blocks (EPERM) is protected for every app,
+    /// so it isn't described as something Full Disk Access would fix.
+    private let hasFullDiskAccess = Permissions.hasFullDiskAccess()
 
     private var groups: [(UnreadableFolder.Reason, [String])] {
         let byReason = Dictionary(grouping: result.unreadable, by: \.reason)
@@ -548,7 +567,7 @@ struct UnreadableList: View {
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(2...5)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if reason == .privacy {
+                            if reason == .privacy && !hasFullDiskAccess {
                                 Button("Open Full Disk Access Settings…") { Permissions.openFullDiskAccessSettings() }
                                     .controlSize(.small)
                                     .padding(.top, 2)
@@ -576,7 +595,7 @@ struct UnreadableList: View {
 
     private func title(_ r: UnreadableFolder.Reason) -> String {
         switch r {
-        case .privacy: "Protected by macOS privacy"
+        case .privacy: hasFullDiskAccess ? "Protected by macOS" : "Protected by macOS privacy"
         case .permissions: "Restricted by permissions"
         case .vanished: "Removed during the scan"
         case .other: "Other errors"
@@ -586,6 +605,8 @@ struct UnreadableList: View {
 
     private func explanation(_ r: UnreadableFolder.Reason) -> String {
         switch r {
+        case .privacy where hasFullDiskAccess:
+            "macOS keeps these closed even to apps with Full Disk Access: system folders guarded by System Integrity Protection, and some apps’ private data. That’s normal, and nothing on your side changes it."
         case .privacy:
             "macOS blocks apps from these (Mail, Messages, Safari, other apps’ data) unless they have Full Disk Access."
         case .permissions:

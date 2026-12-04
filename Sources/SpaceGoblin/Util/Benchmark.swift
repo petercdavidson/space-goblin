@@ -58,7 +58,7 @@ enum Snapshot {
     }
 
     static func run(path: String, out: String, scanning: Bool) -> Never {
-        let scanner = Scanner(path: path, filter: Preferences.shared.filter)
+        let scanner = Scanner(path: path, filter: Preferences.shared.filter(for: path))
         let sem = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var result: ScanResult?
         Task.detached {

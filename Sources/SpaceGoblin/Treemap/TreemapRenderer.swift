@@ -135,12 +135,19 @@ enum TreemapRenderer {
         case .file:
             let fill = Palette.fileFill(colorIndex: item.colorIndex, category: style.fileTypes.rgb(item.category), mode: mode).muted(muted)
             if r.width >= 14 && r.height >= 14 {
-                let f = min(30, r.width * 0.3, r.height * 0.3, max(9, min(r.width, r.height) * 0.12)).rounded()
+                // Packages shown as files get no folded corner, so they read differently from files.
+                let isPackage = item.node.flags.contains(.package)
+                let f = isPackage ? 0 : min(30, r.width * 0.3, r.height * 0.3, max(9, min(r.width, r.height) * 0.12)).rounded()
                 let doc = CGMutablePath()
                 let c = min(fileRadius, r.width / 4, r.height / 4)
                 doc.move(to: CGPoint(x: r.minX + c, y: r.minY))
-                doc.addLine(to: CGPoint(x: r.maxX - f, y: r.minY))
-                doc.addLine(to: CGPoint(x: r.maxX, y: r.minY + f))
+                if isPackage {
+                    doc.addLine(to: CGPoint(x: r.maxX - c, y: r.minY))
+                    doc.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY + c), control: CGPoint(x: r.maxX, y: r.minY))
+                } else {
+                    doc.addLine(to: CGPoint(x: r.maxX - f, y: r.minY))
+                    doc.addLine(to: CGPoint(x: r.maxX, y: r.minY + f))
+                }
                 doc.addLine(to: CGPoint(x: r.maxX, y: r.maxY - c))
                 doc.addQuadCurve(to: CGPoint(x: r.maxX - c, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
                 doc.addLine(to: CGPoint(x: r.minX + c, y: r.maxY))
@@ -156,15 +163,17 @@ enum TreemapRenderer {
                 ctx.setLineWidth(0.75)
                 ctx.strokePath()
 
-                let fold = CGMutablePath()
-                fold.move(to: CGPoint(x: r.maxX - f, y: r.minY))
-                fold.addLine(to: CGPoint(x: r.maxX - f, y: r.minY + f - 1))
-                fold.addQuadCurve(to: CGPoint(x: r.maxX - f + 1, y: r.minY + f), control: CGPoint(x: r.maxX - f, y: r.minY + f))
-                fold.addLine(to: CGPoint(x: r.maxX, y: r.minY + f))
-                fold.closeSubpath()
-                ctx.addPath(fold)
-                ctx.setFillColor(fill.mix(.black, 0.16).cg())
-                ctx.fillPath()
+                if !isPackage {
+                    let fold = CGMutablePath()
+                    fold.move(to: CGPoint(x: r.maxX - f, y: r.minY))
+                    fold.addLine(to: CGPoint(x: r.maxX - f, y: r.minY + f - 1))
+                    fold.addQuadCurve(to: CGPoint(x: r.maxX - f + 1, y: r.minY + f), control: CGPoint(x: r.maxX - f, y: r.minY + f))
+                    fold.addLine(to: CGPoint(x: r.maxX, y: r.minY + f))
+                    fold.closeSubpath()
+                    ctx.addPath(fold)
+                    ctx.setFillColor(fill.mix(.black, 0.16).cg())
+                    ctx.fillPath()
+                }
             } else {
                 ctx.setFillColor(fill.cg())
                 ctx.fill(r)

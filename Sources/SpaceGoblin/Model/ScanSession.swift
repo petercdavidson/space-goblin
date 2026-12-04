@@ -74,14 +74,14 @@ final class ScanSession: Identifiable {
 
     /// Returns nil if the path can't be read.
     init?(path: String) {
-        let scanner = Scanner(path: path, filter: Preferences.shared.filter, live: true)
+        let scanner = Scanner(path: path, filter: Preferences.shared.filter(for: Scanner.canonicalPath(path)), live: true)
         guard let root = scanner.root else { return nil }
         self.scanner = scanner
         self.path = scanner.rootPath
         self.root = root
         self.isVolume = scanner.isVolume
         self.estimate = scanner.estimatedTotal
-        self.appliedFilter = Preferences.shared.filter
+        self.appliedFilter = Preferences.shared.filter(for: scanner.rootPath)
 
         // A disk is drawn at its full size from the start: what's been read, free space, and
         // (drawn by the layout) a "still scanning" block for the rest that shrinks as the scan goes.
@@ -100,7 +100,7 @@ final class ScanSession: Identifiable {
         root = a.root
         isVolume = a.isVolume
         estimate = a.isComplete || !a.isVolume ? nil : Scanner.usedSpace(onVolume: a.path)
-        appliedFilter = Preferences.shared.filter
+        appliedFilter = Preferences.shared.filter(for: a.path)
         if !a.isComplete { ScanSession.countPendingSubdirs(root) }
         root.applyFilters(appliedFilter)
         userSkipped = a.unreadable.filter { $0.reason == .skipped }
@@ -210,7 +210,7 @@ final class ScanSession: Identifiable {
         let pending = unreadFolders()
         let earlier = result?.unreadable.filter { $0.reason != .skipped } ?? []
         let earlierCount = (result?.unreadableCount ?? 0) - userSkipped.count
-        scanner = Scanner(resuming: root, pending: pending, isVolume: isVolume, filter: prefs.filter,
+        scanner = Scanner(resuming: root, pending: pending, isVolume: isVolume, filter: prefs.filter(for: path),
                           progress: progress, unreadableCount: max(earlierCount, earlier.count),
                           unreadable: earlier, hardLinks: hardLinks)
         result = nil
@@ -334,7 +334,7 @@ final class ScanSession: Identifiable {
         scanner = nil
         elapsedBefore += Date().timeIntervalSince(segmentStart)
         root.flags.remove(.scanning)  // only matters for an empty folder
-        root.applyFilters(prefs.filter, onlyDirty: true)  // bring root.size up to date
+        root.applyFilters(prefs.filter(for: path), onlyDirty: true)  // bring root.size up to date
         if isVolume { addUnaccountedSpace() }
         root.markDirty()
         progress = ScanProgress(files: r.fileCount, dirs: r.dirCount, bytes: root.size)
@@ -367,7 +367,7 @@ final class ScanSession: Identifiable {
     /// Brings sizes and filtering up to date with the current ignore settings: a full pass if the
     /// settings changed since last time (or `full`), otherwise only what changed in the tree.
     func applyCurrentFilters(full: Bool = false) {
-        let f = prefs.filter
+        let f = prefs.filter(for: path)
         root.applyFilters(f, onlyDirty: !full && f == appliedFilter)
         appliedFilter = f
         treeVersion += 1

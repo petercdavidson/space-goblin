@@ -50,7 +50,7 @@ enum SelfTest {
             check(!anyFlag(root, [.scanning, .dirty]), "no folders left marked scanning or dirty")
 
             // The incrementally built tree must match a one-shot scan of the same folder.
-            let direct = Scanner(path: path, filter: Preferences.shared.filter)
+            let direct = Scanner(path: path, filter: Preferences.shared.filter(for: path))
             if let d = await direct.scan() {
                 check(d.root.size == root.size && d.root.fileCount == root.fileCount,
                       "live totals match a direct scan (\(d.root.size) / \(d.root.fileCount))")
@@ -102,10 +102,10 @@ enum SelfTest {
             // Ignore + filters.
             if let big = root.children.first(where: { $0.kind != .freeSpace }) {
                 let shown = root.displaySize
-                Preferences.shared.ignore(big.path)
+                Preferences.shared.ignore(big.path, in: m.session!.path)
                 m.applyFilters()
                 check(big.flags.contains(.excluded) && root.displaySize == shown - big.displaySize - 0 || root.displaySize < shown, "ignore hides item")
-                Preferences.shared.unignore(big.path)
+                Preferences.shared.unignore(big.path, in: m.session!.path)
                 m.applyFilters()
                 check(root.displaySize == shown, "unignore restores size")
             }
@@ -125,15 +125,15 @@ enum SelfTest {
                 let wasSkipped = anyFlag(d, [.skipped])
                 print("  (ignored \(d.name) mid-scan; skipped before it was fully read: \(wasSkipped))")
                 check(consistent(r), "consistent after ignoring mid-scan")
-                Preferences.shared.unignore(sp)
+                Preferences.shared.unignore(sp, in: m.session!.path)
                 m.applyFilters()
                 if wasSkipped {
                     for _ in 0..<400 where r.descendant(atPath: sp) === d { await wait(0.05) }
                 }
                 // The folder is read on its own, like any Rescan, so it's compared with a scan of just
                 // that folder (a whole-tree scan can count shared hard links elsewhere instead).
-                if let direct = await Scanner(path: path, filter: Preferences.shared.filter).scan(),
-                   let solo = await Scanner(path: sp, filter: Preferences.shared.filter).scan() {
+                if let direct = await Scanner(path: path, filter: Preferences.shared.filter(for: path)).scan(),
+                   let solo = await Scanner(path: sp, filter: Preferences.shared.filter(for: path)).scan() {
                     let now = r.descendant(atPath: sp)
                     let expected = wasSkipped ? solo.root.size : (direct.root.descendant(atPath: sp)?.size ?? -1)
                     check((!wasSkipped || now !== d) && now?.size == expected && r.fileCount == direct.root.fileCount,
@@ -223,7 +223,7 @@ enum SelfTest {
             let big = "/System/Library/PrivateFrameworks"
             Scanner.testEntryDelay = 3000
             do {
-                let s = Scanner(path: big, filter: Preferences.shared.filter, live: true)
+                let s = Scanner(path: big, filter: Preferences.shared.filter(for: big), live: true)
                 let scan = Task.detached { await s.scan() }
                 await wait(2.6)
                 let p = s.snapshot
@@ -238,7 +238,7 @@ enum SelfTest {
                       "ignoring a folder stops its read partway (\(Fmt.duration(Date().timeIntervalSince(t0))))")
             }
             do {
-                let s = Scanner(path: big, filter: Preferences.shared.filter, live: true)
+                let s = Scanner(path: big, filter: Preferences.shared.filter(for: big), live: true)
                 let scan = Task.detached { await s.scan() }
                 await wait(1.0)
                 let t0 = Date()

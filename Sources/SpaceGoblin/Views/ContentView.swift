@@ -20,7 +20,7 @@ struct ContentView: View {
         .focusedSceneValue(\.windowModel, model)
         .background(WindowHook())
         .onAppear { WindowTabs.openWindow = openWindow }
-        .onChange(of: prefs.filter) { model.applyFilters() }
+        .onChange(of: prefs.filter(for: model.session?.path ?? "")) { model.applyFilters() }
         .onChange(of: PendingScans.shared.paths, initial: true) {
             if let next = PendingScans.shared.take() { model.open(path: next.path, restoreFocusPath: next.focus) }
         }
@@ -71,7 +71,7 @@ struct ContentView: View {
                 OptionsMenu(model: model)
             }
             ToolbarItem(placement: .primaryAction) {
-                IgnoreMenu()
+                IgnoreMenu(model: model)
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { prefs.showList.toggle() } label: { Label("List", systemImage: "sidebar.right") }
@@ -182,7 +182,6 @@ private struct GeneralSettings: View {
                 }
             }
             Section("Behavior") {
-                Toggle("Show info when hovering", isOn: $prefs.showHoverInfo)
                 Toggle("Animate zooming", isOn: $prefs.animateZoom)
             }
         }
@@ -345,21 +344,25 @@ private struct HideSettings: View {
                 Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
                 Toggle("Still-scanning space (while a disk scan runs)", isOn: $prefs.hideUnscanned)
                 Toggle("Hidden files", isOn: $prefs.hideHidden)
-                Toggle("Restricted files (owned by other users)", isOn: $prefs.hideRestricted)
+                Toggle("Restricted files (owned by other users or the system)", isOn: $prefs.hideRestricted)
             }
-            Section("Items You’ve Hidden") {
-                if prefs.ignoredPaths.isEmpty {
-                    Text("Nothing hidden. Right-click an item in the treemap and choose Hide.")
+            if prefs.hiddenByScan.isEmpty {
+                Section("Items You’ve Hidden") {
+                    Text("Nothing hidden. Right-click an item in the treemap and choose Hide. Hidden items belong to the scan they were hidden in.")
                         .foregroundStyle(.secondary)
-                } else {
-                    ForEach(prefs.ignoredPaths, id: \.self) { path in
-                        HStack {
-                            Text(Fmt.abbreviate(path)).lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button("Remove") { prefs.unignore(path) }
+                }
+            } else {
+                ForEach(prefs.hiddenByScan.keys.sorted(), id: \.self) { scan in
+                    Section("Hidden in \(Fmt.abbreviate(scan))") {
+                        ForEach(prefs.hiddenPaths(in: scan), id: \.self) { path in
+                            HStack {
+                                Text(Fmt.abbreviate(path)).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Button("Remove") { prefs.unignore(path, in: scan) }
+                            }
                         }
+                        Button("Unhide All in This Scan") { prefs.clearIgnored(in: scan) }
                     }
-                    Button("Unhide All") { prefs.clearIgnored() }
                 }
             }
         }
