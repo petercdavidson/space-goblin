@@ -94,6 +94,8 @@ struct TreemapStyle: Equatable {
     /// their contents inside. They can still be zoomed into from the menu or with Return.
     var packagesAsFiles = false
     var sizeBy: SizeBy = .space
+    /// Online-only files count at their full size (see `FilterOptions.fullSizeOnlineOnly`).
+    var fullSizeOnlineOnly = false
     var fileTypes: FileTypes = .standard
 
     /// Height of a folder's name strip.
@@ -138,6 +140,9 @@ final class Preferences {
     var combineChains: Bool { didSet { defaults.set(combineChains, forKey: "combineChains") } }
     var packagesAsFiles: Bool { didSet { defaults.set(packagesAsFiles, forKey: "packagesAsFiles") } }
     var sizeBy: SizeBy { didSet { defaults.set(sizeBy.rawValue, forKey: "sizeBy") } }
+    /// Online-only files (cloud files that aren't downloaded) count at their full size instead
+    /// of the space they take on disk (none).
+    var fullSizeOnlineOnly: Bool { didSet { defaults.set(fullSizeOnlineOnly, forKey: "fullSizeOnlineOnly") } }
     /// File-type categories for Color By File Type (Settings → File Types).
     var fileTypes: FileTypes {
         didSet { defaults.set(try? JSONEncoder().encode(fileTypes), forKey: "fileTypes") }
@@ -201,6 +206,7 @@ final class Preferences {
         packagesAsFiles = d.bool(forKey: "packagesAsFiles")
         listWidth = d.double(forKey: "listWidth")
         sizeBy = SizeBy(rawValue: d.string(forKey: "sizeBy") ?? "") ?? .space
+        fullSizeOnlineOnly = d.bool(forKey: "fullSizeOnlineOnly")
         fileTypes = d.data(forKey: "fileTypes").flatMap { try? JSONDecoder().decode(FileTypes.self, from: $0) } ?? .standard
         homeSidebarWidth = d.double(forKey: "homeSidebarWidth")
     }
@@ -208,7 +214,8 @@ final class Preferences {
     var style: TreemapStyle {
         TreemapStyle(cornerRadius: cornerRadius, boxGap: boxGap, nestedPadding: nestedPadding, fileGap: fileGap,
                      textScale: textScale, showFileNames: showFileNames, folderNameDepth: folderNameDepth,
-                     combineChains: combineChains, packagesAsFiles: packagesAsFiles, sizeBy: sizeBy, fileTypes: fileTypes)
+                     combineChains: combineChains, packagesAsFiles: packagesAsFiles, sizeBy: sizeBy,
+                     fullSizeOnlineOnly: fullSizeOnlineOnly, fileTypes: fileTypes)
     }
 
     /// Puts rounding, spacing and text back the way they come.
@@ -228,7 +235,7 @@ final class Preferences {
     func filter(for scan: String) -> FilterOptions {
         FilterOptions(hideHidden: hideHidden, hideRestricted: hideRestricted,
                       hideFreeSpace: hideFreeSpace, hideUnaccounted: hideUnaccounted,
-                      ignoredPaths: Set(hiddenPaths(in: scan)))
+                      fullSizeOnlineOnly: fullSizeOnlineOnly, ignoredPaths: Set(hiddenPaths(in: scan)))
     }
 
     /// Items hidden in the scan of `scan`.

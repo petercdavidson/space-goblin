@@ -343,6 +343,39 @@ enum SelfTest {
                 check(top.displayCount == 5 && aRect.width * aRect.height > 2.5 * oRect.width * oRect.height,
                       "size by number of files")
 
+                // Online-only files: no space on disk, full size only with Count Online-Only Files
+                // at Full Size; raw sizes (and so scan progress) stay what's on disk.
+                do {
+                    let o = FileNode(name: "/", kind: .directory, flags: [.scanning])
+                    let d = FileNode(name: "cloud", kind: .directory)
+                    let local = FileNode(name: "local.bin", kind: .file, size: 100)
+                    let remote = FileNode(name: "remote.bin", kind: .file, size: 0)
+                    remote.onlineSize = 500
+                    let hiddenRemote = FileNode(name: ".hidden.bin", kind: .file, flags: [.hidden], size: 0)
+                    hiddenRemote.onlineSize = 50
+                    d.parent = o; local.parent = o; o.children = [d, local]
+                    remote.parent = d; hiddenRemote.parent = d; d.children = [remote, hiddenRemote]
+                    var fo = FilterOptions(hideHidden: true)
+                    o.applyFilters(fo)
+                    check(o.displaySize == 100 && o.size == 100 && d.onlineSize == 500 && remote.isOnlineOnly && !local.isOnlineOnly,
+                          "online-only files take no space by default")
+                    fo.fullSizeOnlineOnly = true
+                    o.applyFilters(fo)
+                    check(o.displaySize == 600 && o.size == 100 && d.displaySize == 500 && o.children.first === d,
+                          "online-only files at full size (raw size unchanged)")
+                    var os = TreemapStyle()
+                    os.fullSizeOnlineOnly = true
+                    let block = TreemapLayout.build(root: o, bounds: box, scanEstimate: 1100, style: os)
+                        .first { $0.kind == .unscanned }?.aggregateSize
+                    check(block == 1000, "still-scanning space goes by disk space with full-size online-only files (\(block ?? -1))")
+
+                    let saved = ScanResult(root: o, rootPath: "/", isVolume: false, fileCount: 3, dirCount: 2,
+                                           unreadableCount: 0, unreadable: [], duration: 1, date: Date(), appliedFilter: fo)
+                    let loaded = try? ScanArchive.decode(Data(ScanArchive.encode(saved)))
+                    loaded?.root.applyFilters(fo)
+                    check(loaded?.root.displaySize == 600 && loaded?.root.size == 100, "online-only sizes are saved with a scan")
+                }
+
                 // File types: typed extensions are cleaned up, and edits change the lookup.
                 var types = FileTypes.standard
                 check(FileTypes.parseExtensions("*.JPG, .png  tiff png") == ["jpg", "png", "tiff"], "extension parsing")

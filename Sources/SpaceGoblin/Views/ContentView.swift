@@ -165,11 +165,12 @@ private struct GeneralSettings: View {
                 Picker("Size boxes by", selection: $prefs.sizeBy) {
                     ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
                 }
+                Toggle("Count online-only files at full size", isOn: $prefs.fullSizeOnlineOnly)
                 Picker("Color by", selection: $prefs.colorMode) {
                     ForEach(ColorMode.allCases) { Text($0.title).tag($0) }
                 }
             } footer: {
-                Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take.")
+Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take. Online-only files (in Dropbox, iCloud Drive and the like, not downloaded) take no space on this Mac; counting them at full size shows them at the size they’d take if downloaded, striped. A disk scan’s progress still goes by space on disk.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("While Scanning") {
@@ -196,6 +197,7 @@ private struct AppearanceSettings: View {
     private var isDefault: Bool {
         var s = prefs.style
         s.sizeBy = .space
+        s.fullSizeOnlineOnly = false
         s.fileTypes = .standard
         return s == TreemapStyle()
     }

@@ -90,6 +90,11 @@ the app from Dropbox don't need the certificate.
   drives don't need a round trip per file; falls back to `readdir`/`fstatat`). Reports allocated
   size on disk (matches `du`), counts hard links once, and skips other mounted volumes and APFS
   system-volume duplicates.
+- **Online-only files** (Dropbox, iCloud Drive and other cloud folders, not downloaded) take no
+  space on disk, so they count as 0 bytes. **Count Online-Only Files at Full Size** (Options, or
+  Settings → General) shows them at their full size instead, striped. Scan progress still goes by
+  space on disk. Scanning never downloads file contents; a cloud folder that hasn't been listed on
+  this Mac yet gets its listing fetched, as it would in the Finder.
 - **While scanning**, choose (Options → While Scanning, or Settings) between:
   - **Live Map** (default): the treemap laid out from everything read so far. **Live Map
     Updates** (Options or Settings) is **Fast** (up to 5 times a second) or **Calm** (about every

@@ -59,7 +59,10 @@ struct ScanResult: @unchecked Sendable {
 /// read them with getattrlistbulk (names and attributes in batches, which matters on network
 /// drives, where a separate stat per file is a round trip to the server), and push
 /// subdirectories back. Sizes are allocated sizes, hard links are counted once, and other
-/// mount points are skipped.
+/// mount points are skipped. Online-only files (cloud placeholders, e.g. Dropbox or iCloud Drive
+/// files that aren't downloaded) take no space, so their size is 0; their full size is kept in
+/// `onlineSize`. Reading a folder never downloads file contents, though a cloud folder that
+/// hasn't been listed on this Mac yet gets its listing fetched from the server.
 ///
 /// A folder read in progress reports its counts every so often, so the progress line moves
 /// during a huge folder, and a cancel or an ignore stops it partway.
@@ -151,6 +154,7 @@ final class Scanner: @unchecked Sendable {
                 root = FileNode(name: p, kind: .directory, flags: flags, modified: mtime)
             } else {
                 root = FileNode(name: p, kind: .file, flags: flags, size: Int64(st.st_blocks) * 512, modified: mtime)
+                if st.st_flags & UInt32(SF_DATALESS) != 0 { root?.onlineSize = max(0, Int64(st.st_size)) }
             }
         } else {
             root = nil
@@ -407,6 +411,10 @@ final class Scanner: @unchecked Sendable {
         var uid: uid_t
         var mtime: Int
         var size: Int64
+        /// Full (logical) size, for online-only files.
+        var logicalSize: Int64 = 0
+        /// SF_DATALESS: an online-only placeholder whose contents aren't on this Mac.
+        var dataless = false
         var links: UInt32
         var dev: Int32
         var ino: UInt64
@@ -448,14 +456,16 @@ final class Scanner: @unchecked Sendable {
             l.subdirs.append((child, childPath))
         case .file:
             var size = e.size
+            var online = e.dataless ? max(0, e.logicalSize) : 0
             if e.links > 1 {
                 let key = Inode(dev: e.dev, ino: e.ino)
                 inodeLock.lock()
                 let inserted = seenInodes.insert(key).inserted
                 inodeLock.unlock()
-                if !inserted { size = 0 }
+                if !inserted { size = 0; online = 0 }
             }
             let child = FileNode(name: name, kind: .file, flags: flags, size: size, modified: mtime)
+            child.onlineSize = online
             child.parent = node
             l.children.append(child)
             l.files += 1
@@ -487,7 +497,7 @@ final class Scanner: @unchecked Sendable {
             | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
             | attrgroup_t(ATTR_CMN_MODTIME) | attrgroup_t(ATTR_CMN_OWNERID) | attrgroup_t(ATTR_CMN_FLAGS)
             | attrgroup_t(ATTR_CMN_FILEID)
-        a.fileattr = attrgroup_t(ATTR_FILE_LINKCOUNT) | attrgroup_t(ATTR_FILE_ALLOCSIZE)
+        a.fileattr = attrgroup_t(ATTR_FILE_LINKCOUNT) | attrgroup_t(ATTR_FILE_TOTALSIZE) | attrgroup_t(ATTR_FILE_ALLOCSIZE)
         return a
     }()
 
@@ -540,10 +550,16 @@ final class Scanner: @unchecked Sendable {
                 }
                 if has(ATTR_CMN_MODTIME) { e.mtime = take(timespec.self).tv_sec }
                 if has(ATTR_CMN_OWNERID) { e.uid = take(uid_t.self) }
-                if has(ATTR_CMN_FLAGS) { e.hidden = take(UInt32.self) & UInt32(UF_HIDDEN) != 0 }
+                if has(ATTR_CMN_FLAGS) {
+                    let f = take(UInt32.self)
+                    e.hidden = f & UInt32(UF_HIDDEN) != 0
+                    e.dataless = f & UInt32(SF_DATALESS) != 0
+                }
                 if has(ATTR_CMN_FILEID) { e.ino = take(UInt64.self) }
                 let file = returned.fileattr
+                // Returned in bit order: link count, total (logical) size, allocated size.
                 if file & attrgroup_t(ATTR_FILE_LINKCOUNT) != 0 { e.links = take(UInt32.self) }
+                if file & attrgroup_t(ATTR_FILE_TOTALSIZE) != 0 { e.logicalSize = take(Int64.self) }
                 if file & attrgroup_t(ATTR_FILE_ALLOCSIZE) != 0 { e.size = take(Int64.self) }
 
                 if !add(e, name: name, prefix: prefix, parent: parent, path: path, slot: slot, to: &l) {
@@ -582,6 +598,7 @@ final class Scanner: @unchecked Sendable {
             let e = Entry(kind: type == S_IFDIR ? .directory : type == S_IFREG ? .file : .other,
                           hidden: (st.st_flags & UInt32(UF_HIDDEN)) != 0, uid: st.st_uid,
                           mtime: st.st_mtimespec.tv_sec, size: Int64(st.st_blocks) * 512,
+                          logicalSize: Int64(st.st_size), dataless: (st.st_flags & UInt32(SF_DATALESS)) != 0,
                           links: UInt32(st.st_nlink), dev: st.st_dev, ino: st.st_ino)
             if !add(e, name: name, prefix: prefix, parent: parent, path: path, slot: slot, to: &l) {
                 l.stopped = true

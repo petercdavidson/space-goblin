@@ -114,7 +114,10 @@ enum TreemapLayout {
         // During a live disk scan, the part of the disk not read yet (bytes only).
         var pending: Int64 = 0
         if by == .space, node.isRoot, node.flags.contains(.scanning), let estimate {
-            pending = max(0, estimate - total)
+            // Compared with space on disk, so online-only files counted at full size don't
+            // shrink it (they take no space).
+            let onDisk = style.fullSizeOnlineOnly ? total - kids.reduce(Int64(0)) { $0 + $1.onlineSize } : total
+            pending = max(0, estimate - onDisk)
         }
         let freeTotal = free.reduce(Int64(0)) { $0 + measure($1, by) }
         let grand = total + pending + freeTotal

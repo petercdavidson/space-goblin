@@ -5,7 +5,8 @@ import Foundation
 /// after a quit, for `ScanArchive.lifetime`. Nothing outside that folder is ever written.
 ///
 /// Format (LZFSE-compressed): a header, then the tree depth-first. Each node is its kind, flags,
-/// name, size, modification time and (directories) child count. Directory sizes, file counts and
+/// name, size, modification time, (files, version 3+) online-only size and (directories) child
+/// count. Directory sizes, file counts and
 /// filtering are recomputed on load. A stopped scan keeps the `.scanning` flag on the folders it
 /// hadn't finished reading, so it can be resumed.
 enum ScanArchive {
@@ -15,7 +16,8 @@ enum ScanArchive {
 
     private static let magic: UInt32 = 0x5347_5343  // "SGSC"
     /// 2 added the "complete" byte (version 1 files are read as complete).
-    private static let formatVersion: UInt8 = 2
+    /// 3 added files' online-only size (older files are read as having none).
+    private static let formatVersion: UInt8 = 3
 
     /// Off for the developer flags (--selftest, --bench, --snapshot), so they start clean and
     /// leave the saved scans alone.
@@ -103,6 +105,7 @@ enum ScanArchive {
         w.string(n.name)
         w.uint(Int(max(0, n.size)))
         w.int(Int64(n.modified))
+        if n.kind != .directory { w.uint(Int(max(0, n.onlineSize))) }
         if n.kind == .directory {
             w.uint(n.children.count)
             for c in n.children { encode(c, partial: partial, into: &w) }
@@ -140,7 +143,7 @@ enum ScanArchive {
             var r = Reader(bytes: raw.bindMemory(to: UInt8.self))
             guard try r.u32() == magic else { throw Reader.Failure() }
             let version = try r.u8()
-            guard version == 1 || version == formatVersion else { throw Reader.Failure() }
+            guard (1...formatVersion).contains(version) else { throw Reader.Failure() }
             let path = try r.string()
             let isVolume = try r.u8() != 0
             let fileCount = try r.uint()
@@ -154,7 +157,7 @@ enum ScanArchive {
             let duration = try r.f64()
             let date = Date(timeIntervalSinceReferenceDate: try r.f64())
             let isComplete = version == 1 ? true : try r.u8() != 0
-            let root = try decodeNode(&r, parent: nil)
+            let root = try decodeNode(&r, parent: nil, version: version)
             guard root.name == path else { throw Reader.Failure() }
             return Loaded(path: path, root: root, isVolume: isVolume, fileCount: fileCount, dirCount: dirCount,
                           unreadableCount: unreadableCount, unreadable: unreadable, duration: duration, date: date,
@@ -162,19 +165,20 @@ enum ScanArchive {
         }
     }
 
-    private static func decodeNode(_ r: inout Reader, parent: FileNode?) throws -> FileNode {
+    private static func decodeNode(_ r: inout Reader, parent: FileNode?, version: UInt8) throws -> FileNode {
         guard let kind = FileNode.Kind(rawValue: try r.u8()) else { throw Reader.Failure() }
         let flags = FileNode.Flags(rawValue: try r.u8())
         let name = try r.string()
         let size = Int64(try r.uint())
         let modified = TimeInterval(try r.int())
         let n = FileNode(name: name, kind: kind, flags: flags, size: size, modified: modified)
+        if version >= 3 && kind != .directory { n.onlineSize = Int64(try r.uint()) }
         n.parent = parent
         if kind == .directory {
             let count = try r.uint()
             guard count <= r.remaining else { throw Reader.Failure() }  // each child takes bytes
             n.children.reserveCapacity(count)
-            for _ in 0..<count { n.children.append(try decodeNode(&r, parent: n)) }
+            for _ in 0..<count { n.children.append(try decodeNode(&r, parent: n, version: version)) }
         }
         return n
     }

@@ -247,6 +247,7 @@ struct OptionsMenu: View {
             Picker("Size Boxes By", selection: $prefs.sizeBy) {
                 ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
             }
+            Toggle("Count Online-Only Files at Full Size", isOn: $prefs.fullSizeOnlineOnly)
             Toggle("Show File Names", isOn: $prefs.showFileNames)
             Picker("Show Folder Names", selection: $prefs.folderNameDepth) {
                 ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
@@ -373,6 +374,12 @@ struct HoverCard: View {
                         Text(Fmt.count(item.node.fileCount)).monospacedDigit()
                     }
                 }
+                if (item.kind == .directory || item.kind == .file) && item.node.onlineSize > 0 {
+                    GridRow {
+                        label("Online-only")
+                        Text(onlineText).monospacedDigit()
+                    }
+                }
                 if item.kind == .directory || item.kind == .file {
                     GridRow {
                         label("Modified")
@@ -412,8 +419,10 @@ struct HoverCard: View {
 
     @ViewBuilder private var badges: some View {
         let f = item.node.flags
-        if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) || f.contains(.scanning) {
+        let online = item.node.isOnlineOnly
+        if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) || f.contains(.scanning) || online {
             HStack(spacing: 6) {
+                if online { badge("Not downloaded", "icloud", .secondary) }
                 if f.contains(.scanning) {
                     if stopped { badge("Not fully read", "pause.circle", .orange) }
                     else { badge("Still scanning", "hourglass", .tint) }
@@ -423,6 +432,14 @@ struct HoverCard: View {
                 if f.contains(.hidden) { badge("Hidden", "eye.slash", .secondary) }
             }
         }
+    }
+
+    /// How much is online-only: a file's full size, or for a folder the full size of the
+    /// online-only files inside it. Either way they take no space on this Mac.
+    private var onlineText: String {
+        let n = item.node
+        if n.kind == .file || n.isOnlineOnly { return "\(Fmt.size(n.onlineSize)) in the cloud, none on disk" }
+        return "\(Fmt.size(n.onlineSize)) not downloaded"
     }
 
     /// Who owns a restricted item. Most are owned by root: apps from the App Store or an

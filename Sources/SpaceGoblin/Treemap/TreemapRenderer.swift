@@ -133,6 +133,8 @@ enum TreemapRenderer {
             }
 
         case .file:
+            // Online-only (not downloaded): striped, so it doesn't read as space taken on disk.
+            let online = item.node.isOnlineOnly
             let fill = Palette.fileFill(colorIndex: item.colorIndex, category: style.fileTypes.rgb(item.category), mode: mode).muted(muted)
             if r.width >= 14 && r.height >= 14 {
                 // Packages shown as files get no folded corner, so they read differently from files.
@@ -158,6 +160,7 @@ enum TreemapRenderer {
                 ctx.addPath(doc)
                 ctx.setFillColor(fill.cg())
                 ctx.fillPath()
+                if online { drawOnlineStripes(in: r, clip: doc, fill: fill, ctx: ctx) }
                 ctx.addPath(doc)
                 ctx.setStrokeColor(fill.mix(.black, 0.3).cg())
                 ctx.setLineWidth(0.75)
@@ -177,6 +180,7 @@ enum TreemapRenderer {
             } else {
                 ctx.setFillColor(fill.cg())
                 ctx.fill(r)
+                if online && r.width >= 4 && r.height >= 4 { drawOnlineStripes(in: r, clip: CGPath(rect: r, transform: nil), fill: fill, ctx: ctx) }
             }
             if style.showFileNames && r.width >= 30 * k && r.height >= 15 * k {
                 let t = fill.prefersDarkText ? darkText : lightText
@@ -318,6 +322,25 @@ enum TreemapRenderer {
                 drawPill(lines: ["Still scanning", "≈ " + Fmt.size(item.size)], in: r, ctx: ctx)
             }
         }
+    }
+
+    /// Diagonal stripes over an online-only file's box.
+    private static func drawOnlineStripes(in r: CGRect, clip: CGPath, fill: RGB, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.addPath(clip)
+        ctx.clip()
+        let stripes = CGMutablePath()
+        var s = r.minX - r.height
+        while s < r.maxX {
+            stripes.move(to: CGPoint(x: s, y: r.maxY))
+            stripes.addLine(to: CGPoint(x: s + r.height, y: r.minY))
+            s += 7
+        }
+        ctx.addPath(stripes)
+        ctx.setStrokeColor(fill.mix(.black, 0.22).cg())
+        ctx.setLineWidth(2.5)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     private static func drawHeader(name: String, amount: String, in r: CGRect, fill: RGB) {

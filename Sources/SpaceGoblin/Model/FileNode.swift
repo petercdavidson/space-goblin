@@ -38,6 +38,10 @@ final class FileNode: @unchecked Sendable {
     var pendingSubdirs: Int32 = 0
     /// Raw allocated size on disk (sum of descendants for directories).
     var size: Int64
+    /// Online-only (cloud placeholder) content. A file: its full size, if it's online-only and
+    /// so takes no space on disk (0 otherwise). A directory: the full size of the online-only
+    /// files shown inside it (computed with the filters). See `FilterOptions.fullSizeOnlineOnly`.
+    var onlineSize: Int64 = 0
     /// Size after ignore filters are applied.
     var displaySize: Int64
     /// Number of regular files in this subtree (1 for a file).
@@ -98,6 +102,10 @@ final class FileNode: @unchecked Sendable {
     }
 
     /// Display size not counting pseudo nodes (free / unaccounted space).
+    /// Drawn as online-only (hatched): a file that isn't downloaded, or a package shown as a
+    /// file with nothing inside downloaded.
+    var isOnlineOnly: Bool { onlineSize > 0 && size == 0 }
+
     var usedDisplaySize: Int64 {
         var s = displaySize
         if isRoot {
@@ -161,6 +169,9 @@ struct FilterOptions: Equatable, Sendable {
     var hideRestricted = false
     var hideFreeSpace = false
     var hideUnaccounted = false
+    /// Online-only files count at their full size instead of their size on disk (0).
+    /// Only display sizes change: raw `size` stays what's on disk.
+    var fullSizeOnlineOnly = false
     var ignoredPaths: Set<String> = []
 }
 
@@ -196,13 +207,13 @@ extension FileNode {
         let hidden = parentHidden || excluded
 
         guard kind == .directory else {
-            displaySize = hidden ? 0 : size
+            displaySize = hidden ? 0 : (o.fullSizeOnlineOnly && onlineSize > 0 ? max(size, onlineSize) : size)
             displayCount = hidden || kind != .file ? 0 : 1
             return
         }
         guard !onlyDirty || flags.contains(.dirty) else {
             // Unchanged since the last pass: raw size and display size still hold.
-            if hidden { displaySize = 0; displayCount = 0 }
+            if hidden { displaySize = 0; displayCount = 0; onlineSize = 0 }
             return
         }
         flags.remove(.dirty)
@@ -211,17 +222,20 @@ extension FileNode {
         var count = 0
         var shown: Int64 = 0
         var shownCount = 0
+        var online: Int64 = 0
         for c in children {
             c.recompute(o, ignored: ignored, isRoot: false, parentHidden: hidden, onlyDirty: onlyDirty)
             if !c.isPseudo {
                 total += c.size
                 count += c.fileCount
+                if c.displayCount > 0 || c.kind == .directory { online += c.onlineSize }
             }
             shown += c.displaySize
             shownCount += c.displayCount
         }
         size = total
         fileCount = count
+        onlineSize = hidden ? 0 : online
         // Largest first, then unaccounted and free space (so they land in the lower-right corner).
         if !hidden && children.count > 1 {
             children.sort { a, b in a.sortRank != b.sortRank ? a.sortRank < b.sortRank : a.displaySize > b.displaySize }

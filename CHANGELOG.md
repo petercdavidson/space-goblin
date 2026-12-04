@@ -7,6 +7,17 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.16.0 (build 20) — 2026-12-04
+
+- **Count online-only files at full size.** New **Count Online-Only Files at Full Size** setting
+  (Options menu, or Settings → General). Online-only files (in Dropbox, iCloud Drive and the like,
+  not downloaded) take no space on this Mac, so normally they count as 0 bytes. With this on, they
+  count at their full size, the way the Finder lists them, and are drawn **striped** so they don't
+  read as space taken. Changing it doesn't need a rescan. A disk scan's progress and its "Still
+  scanning" block still go by space on disk, so 100% still means the whole disk.
+- **Hover info for online-only items:** files show a "Not downloaded" badge and their full size;
+  folders show how much inside them is online-only.
+
 ## 2.15.0 (build 19) — 2026-12-04
 
 - **Hidden items belong to their scan.** Items you hide with Hide now only apply to the scan you
