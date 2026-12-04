@@ -55,14 +55,42 @@ enum WindowTabs {
             guard let w = event.window, isMainWindow(w),
                   event.locationInWindow.y > w.contentLayoutRect.maxY,
                   let hit = w.contentView?.superview?.hitTest(event.locationInWindow) else { return event }
-            // Toolbar controls (Home, breadcrumbs, menus) keep their own behavior.
+            // The tab bar: the tab options (with Close Tab for the tab clicked).
+            if ancestor(of: hit, named: "NSTabBar") != nil {
+                showMenu(for: w, tab: clickedTab(w, hit: hit, event: event), event: event)
+                return nil
+            }
+            if ancestor(of: hit, named: "NSToolbarItemViewer") != nil {
+                // The Options and Hide menus open on a right-click too.
+                if let popup = ancestor(of: hit, where: { $0 is NSPopUpButton }) as? NSPopUpButton {
+                    popup.performClick(nil)
+                    return nil
+                }
+                // Other toolbar items keep their own right-click menus (the path's Show in
+                // Finder, the list button's Show/Hide List) or none.
+                return event
+            }
+            // Window buttons keep their own behavior; blank space gets the tab options.
             if isControl(hit) { return event }
-            showMenu(for: w, tab: clickedTab(w, hit: hit, event: event), event: event)
+            showMenu(for: w, tab: nil, event: event)
             return nil
         }
     }
 
     private static func className(_ v: NSView) -> String { NSStringFromClass(type(of: v)) }
+
+    private static func ancestor(of view: NSView, named name: String) -> NSView? {
+        ancestor(of: view) { className($0) == name }
+    }
+
+    private static func ancestor(of view: NSView, where match: (NSView) -> Bool) -> NSView? {
+        var v: NSView? = view
+        while let c = v {
+            if match(c) { return c }
+            v = c.superview
+        }
+        return nil
+    }
 
     /// The tab under the mouse. AppKit draws the tabs inside one NSTabBarTrackView, all the same
     /// width and in `tabbedWindows` order, so the tab is found by position along it.

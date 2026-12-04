@@ -211,6 +211,10 @@ struct BreadcrumbBar: View {
         }
         .buttonStyle(.plain)
         .help(node.path)
+        .contextMenu {
+            Button("Show in Finder") { model.perform(.reveal, on: node) }
+            Button("Copy Path") { model.perform(.copyPath, on: node) }
+        }
     }
 }
 
@@ -226,43 +230,7 @@ struct OptionsMenu: View {
 
     var body: some View {
         Menu {
-            Picker("Color By", selection: $prefs.colorMode) {
-                ForEach(ColorMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.inline)
-            Divider()
-            Picker("While Scanning", selection: $prefs.scanDisplay) {
-                ForEach(ScanDisplay.allCases) { Text($0.title).tag($0) }
-            }
-            Picker("Live Map Updates", selection: $prefs.liveUpdates) {
-                Text("Fast (several times a second)").tag(LiveUpdates.fast)
-                Text("Calm (about once a second)").tag(LiveUpdates.calm)
-            }
-            Divider()
-            Toggle("Show List", isOn: $prefs.showList)
-            Toggle("Animate Zooming", isOn: $prefs.animateZoom)
-            Divider()
-            Picker("Size Boxes By", selection: $prefs.sizeBy) {
-                ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
-            }
-            Toggle("Count Online-Only Files at Full Size", isOn: $prefs.fullSizeOnlineOnly)
-            Toggle("Show File Names", isOn: $prefs.showFileNames)
-            Picker("Show Folder Names", selection: $prefs.folderNameDepth) {
-                ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
-            }
-            Toggle("Combine Nested Folders", isOn: $prefs.combineChains)
-            Toggle("Show Packages as Files", isOn: $prefs.packagesAsFiles)
-            SettingsLink { Text("Rounding, Spacing, Text Size & File Types…") }
-            Divider()
-            Button("Zoom Out") { model.zoomOut() }.disabled(!model.canZoomOut)
-            Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
-            Divider()
-            Button(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }
-            Button("Show in Finder") { model.performOnSelection(.reveal) }.disabled(!model.isInteractive)
-            Divider()
-            Button("Full Disk Access…") { Permissions.openFullDiskAccessSettings() }
+            OptionsMenuItems(model: model)
         } label: {
             Label("Options", systemImage: "gearshape")
         }
@@ -270,36 +238,50 @@ struct OptionsMenu: View {
     }
 }
 
-struct IgnoreMenu: View {
+/// The Options (gear) menu's items. Scanning, animation, rounding and spacing, and Full Disk
+/// Access are in Settings.
+struct OptionsMenuItems: View {
     let model: WindowModel
     @Bindable private var prefs = Preferences.shared
 
-    /// Items hidden in this window's scan (hidden items belong to their scan).
-    private var scan: String? { model.session?.path }
-    private var hiddenPaths: [String] { scan.map { prefs.hiddenPaths(in: $0) } ?? [] }
+    var body: some View {
+        Picker("Color By", selection: $prefs.colorMode) {
+            ForEach(ColorMode.allCases) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        Picker("Size Boxes By", selection: $prefs.sizeBy) {
+            ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        Toggle("Count Online-Only Files at Full Size", isOn: $prefs.fullSizeOnlineOnly)
+        Toggle("Show File Names", isOn: $prefs.showFileNames)
+        Picker("Show Folder Names", selection: $prefs.folderNameDepth) {
+            ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
+        }
+        Toggle("Combine Nested Folders", isOn: $prefs.combineChains)
+        Toggle("Show Packages as Files", isOn: $prefs.packagesAsFiles)
+        Divider()
+        // Only when there's somewhere to go (they'd just be grayed out at the top).
+        if model.canZoomOut {
+            Button("Zoom Out") { model.zoomOut() }
+            Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }
+            Divider()
+        }
+        Button(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }
+        Button("Show in Finder") { model.performOnSelection(.reveal) }.disabled(!model.isInteractive)
+    }
+}
+
+struct IgnoreMenu: View {
+    let model: WindowModel
 
     var body: some View {
         Menu {
-            Section("Hide") {
-                Toggle("Free Space", isOn: $prefs.hideFreeSpace)
-                Toggle("Unreadable & System Space", isOn: $prefs.hideUnaccounted)
-                Toggle("Still Scanning Space", isOn: $prefs.hideUnscanned)
-                Toggle("Hidden Files", isOn: $prefs.hideHidden)
-                Toggle("Restricted Files", isOn: $prefs.hideRestricted)
-            }
-            if let scan, !hiddenPaths.isEmpty {
-                Section("Items You’ve Hidden in This Scan") {
-                    ForEach(hiddenPaths, id: \.self) { path in
-                        Toggle(Fmt.abbreviate(path), isOn: Binding(
-                            get: { true },
-                            set: { if !$0 { prefs.unignore(path, in: scan) } }
-                        ))
-                    }
-                }
-            }
-            Divider()
-            Button("Unhide All in This Scan") { if let scan { prefs.clearIgnored(in: scan) } }
-                .disabled(hiddenPaths.isEmpty)
+            IgnoreMenuItems(model: model)
         } label: {
             Label("Hide", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
         }
@@ -307,7 +289,58 @@ struct IgnoreMenu: View {
     }
 
     private var activeCount: Int {
-        (prefs.hideFreeSpace ? 1 : 0) + (prefs.hideUnaccounted ? 1 : 0) + (prefs.hideUnscanned ? 1 : 0) + (prefs.hideHidden ? 1 : 0) + (prefs.hideRestricted ? 1 : 0) + hiddenPaths.count
+        guard let scan = model.session?.path else { return 0 }
+        let prefs = Preferences.shared
+        return prefs.hideRules(in: scan).count + prefs.hiddenPaths(in: scan).count
+    }
+}
+
+/// The Hide (eye) menu's items. Everything here belongs to this window's scan: changing it
+/// doesn't touch other scans, and new scans start from the defaults in Settings → Hide.
+struct IgnoreMenuItems: View {
+    let model: WindowModel
+    @Environment(\.openSettings) private var openSettings
+    private var prefs: Preferences { .shared }
+
+    private var scan: String? { model.session?.path }
+    private var hiddenPaths: [String] { scan.map { prefs.hiddenPaths(in: $0) } ?? [] }
+
+    private func rule(_ key: WritableKeyPath<HideRules, Bool>) -> Binding<Bool> {
+        Binding {
+            scan.map { prefs.hideRules(in: $0)[keyPath: key] } ?? false
+        } set: { on in
+            guard let scan else { return }
+            var r = prefs.hideRules(in: scan)
+            r[keyPath: key] = on
+            prefs.setHideRules(r, in: scan)
+        }
+    }
+
+    var body: some View {
+        Section("Hide in This Scan") {
+            Toggle("Free Space", isOn: rule(\.freeSpace))
+            Toggle("Unreadable & System Space", isOn: rule(\.unaccounted))
+            Toggle("Still Scanning Space", isOn: rule(\.unscanned))
+            Toggle("Hidden Files", isOn: rule(\.hidden))
+            Toggle("Restricted Files", isOn: rule(\.restricted))
+        }
+        if let scan, !hiddenPaths.isEmpty {
+            Section("Items You’ve Hidden in This Scan") {
+                ForEach(hiddenPaths, id: \.self) { path in
+                    Toggle(Fmt.abbreviate(path), isOn: Binding(
+                        get: { true },
+                        set: { if !$0 { prefs.unignore(path, in: scan) } }
+                    ))
+                }
+            }
+        }
+        Divider()
+        Button("Unhide All in This Scan") { if let scan { prefs.clearIgnored(in: scan) } }
+            .disabled(hiddenPaths.isEmpty)
+        Button("Defaults for New Scans…") {
+            SettingsTab.select(.hide)
+            openSettings()
+        }
     }
 }
 

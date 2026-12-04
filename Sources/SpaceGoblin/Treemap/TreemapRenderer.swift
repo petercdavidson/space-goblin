@@ -101,17 +101,26 @@ enum TreemapRenderer {
         let r = item.rect
         switch item.kind {
         case .directory:
-            let fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode).muted(muted)
+            // A folder with nothing downloaded in it (online-only), like an online-only file.
+            let online = item.node.isOnlineOnly
+            let dotted = online && style.onlineLook == .dotted
+            var fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode).muted(muted)
+            if dotted { fill = fill.mix(Palette.background, 0.3) }
             let rad = folderRadius(item.depth)
             let path = roundedPath(r, radius: rad)
             ctx.addPath(path)
             ctx.setFillColor(fill.cg())
             ctx.fillPath()
+            if online && !dotted && r.width >= 4 && r.height >= 4 { drawOnlineStripes(in: r, clip: path, fill: fill, ctx: ctx) }
             if r.width > 3 && r.height > 3 {
                 ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: rad - 0.5))
-                ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
-                ctx.setLineWidth(1)
-                ctx.strokePath()
+                if dotted {
+                    strokeDotted(fill, ctx: ctx)
+                } else {
+                    ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
+                    ctx.setLineWidth(1)
+                    ctx.strokePath()
+                }
             }
             if item.expanded {
                 // Subtle inset area behind children.
@@ -125,7 +134,10 @@ enum TreemapRenderer {
                     ctx.fillPath()
                 }
             }
-            if item.hasHeader && r.width >= 26 * k && r.height >= 13 * k {
+            if item.hasHeader && item.ellipsisHeader && r.width >= 18 * k && r.height >= 13 * k {
+                // The first level whose names are hidden: "…", so it's clear there's more inside.
+                drawHeader(name: "…", amount: "", in: r, fill: fill)
+            } else if item.hasHeader && !item.ellipsisHeader && r.width >= 26 * k && r.height >= 13 * k {
                 let amount = style.sizeBy == .items
                     ? Fmt.count(item.node.displayCount) + (item.node.displayCount == 1 ? " file" : " files")
                     : Fmt.size(item.node.displaySize)
@@ -133,9 +145,12 @@ enum TreemapRenderer {
             }
 
         case .file:
-            // Online-only (not downloaded): striped, so it doesn't read as space taken on disk.
+            // Online-only (not downloaded): hatched, or faded with a dotted outline, so it doesn't
+            // read as space taken on disk.
             let online = item.node.isOnlineOnly
-            let fill = Palette.fileFill(colorIndex: item.colorIndex, category: style.fileTypes.rgb(item.category), mode: mode).muted(muted)
+            let dotted = online && style.onlineLook == .dotted
+            var fill = Palette.fileFill(colorIndex: item.colorIndex, category: style.fileTypes.rgb(item.category), mode: mode).muted(muted)
+            if dotted { fill = fill.mix(Palette.background, 0.3) }
             if r.width >= 14 && r.height >= 14 {
                 // Packages shown as files get no folded corner, so they read differently from files.
                 let isPackage = item.node.flags.contains(.package)
@@ -160,11 +175,15 @@ enum TreemapRenderer {
                 ctx.addPath(doc)
                 ctx.setFillColor(fill.cg())
                 ctx.fillPath()
-                if online { drawOnlineStripes(in: r, clip: doc, fill: fill, ctx: ctx) }
+                if online && !dotted { drawOnlineStripes(in: r, clip: doc, fill: fill, ctx: ctx) }
                 ctx.addPath(doc)
-                ctx.setStrokeColor(fill.mix(.black, 0.3).cg())
-                ctx.setLineWidth(0.75)
-                ctx.strokePath()
+                if dotted {
+                    strokeDotted(fill, ctx: ctx)
+                } else {
+                    ctx.setStrokeColor(fill.mix(.black, 0.3).cg())
+                    ctx.setLineWidth(0.75)
+                    ctx.strokePath()
+                }
 
                 if !isPackage {
                     let fold = CGMutablePath()
@@ -180,7 +199,14 @@ enum TreemapRenderer {
             } else {
                 ctx.setFillColor(fill.cg())
                 ctx.fill(r)
-                if online && r.width >= 4 && r.height >= 4 { drawOnlineStripes(in: r, clip: CGPath(rect: r, transform: nil), fill: fill, ctx: ctx) }
+                if online && r.width >= 4 && r.height >= 4 {
+                    if dotted {
+                        ctx.addRect(r.insetBy(dx: 0.5, dy: 0.5))
+                        strokeDotted(fill, ctx: ctx)
+                    } else {
+                        drawOnlineStripes(in: r, clip: CGPath(rect: r, transform: nil), fill: fill, ctx: ctx)
+                    }
+                }
             }
             if style.showFileNames && r.width >= 30 * k && r.height >= 15 * k {
                 let t = fill.prefersDarkText ? darkText : lightText
@@ -324,7 +350,18 @@ enum TreemapRenderer {
         }
     }
 
-    /// Diagonal stripes over an online-only file's box.
+    /// Strokes the current path with the dotted outline of online-only items (Dotted Outline).
+    private static func strokeDotted(_ fill: RGB, ctx: CGContext) {
+        ctx.setStrokeColor(fill.mix(.white, 0.6).cg(0.9))
+        ctx.setLineWidth(1.25)
+        ctx.setLineCap(.round)
+        ctx.setLineDash(phase: 0, lengths: [0.01, 3])
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setLineCap(.butt)
+    }
+
+    /// Diagonal stripes over an online-only file or folder's box (Hatched).
     private static func drawOnlineStripes(in r: CGRect, clip: CGPath, fill: RGB, ctx: CGContext) {
         ctx.saveGState()
         ctx.addPath(clip)
@@ -337,8 +374,8 @@ enum TreemapRenderer {
             s += 7
         }
         ctx.addPath(stripes)
-        ctx.setStrokeColor(fill.mix(.black, 0.22).cg())
-        ctx.setLineWidth(2.5)
+        ctx.setStrokeColor(fill.mix(.black, 0.13).cg())
+        ctx.setLineWidth(2)
         ctx.strokePath()
         ctx.restoreGState()
     }
@@ -347,7 +384,7 @@ enum TreemapRenderer {
         let t = fill.prefersDarkText ? darkText : lightText
         let textRect = CGRect(x: r.minX + 6, y: r.minY + 2 * k, width: r.width - 12, height: lineH)
         var nameRect = textRect
-        if r.width > 110 * k {
+        if !amount.isEmpty && r.width > 110 * k {
             let sizeStr = amount as NSString
             let sw = sizeStr.size(withAttributes: t.headerSize).width
             let nw = (name as NSString).size(withAttributes: t.header).width

@@ -7,6 +7,37 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.17.0 (build 21) — 2026-12-04
+
+- **Hide settings belong to each scan.** The Hide menu (the eye) now turns free space, unreadable
+  & system space, still-scanning space, hidden files and restricted files on or off for just this
+  scan, along with the items you've hidden in it. **Settings → Hide** is now only the defaults new
+  scans start with; changing it leaves scans that are already open or saved alone. The list of
+  hidden items is gone from Settings (it's in each scan's Hide menu), and the Hide menu has
+  **Defaults for New Scans…** to get there.
+- **Hiding and unhiding is animated.** When something is hidden or shown again (or Size By,
+  Combine Nested Folders, Show Packages as Files, Show Folder Names or Count Online-Only Files at
+  Full Size changes), the boxes slide to their new places, and anything that went away shrinks
+  out, so it's easy to see what changed. Follows the Animate Zooming and Hiding setting.
+- **Online-only folders are hatched too** (folders with nothing downloaded in them), and the
+  hatching is lighter. New **Draw online-only items** setting (Settings → General): Hatched, or
+  Dotted Outline (a slightly faded box with a dotted edge).
+- **"…" strips.** With Show Folder Names set to a few levels deep, folders at the first level
+  without names get a "…" strip, so it's clear there's more inside.
+- **Shorter Options menu** (the gear): While Scanning, Live Map Updates, Show List, Animate
+  Zooming, Rounding/Spacing/Text Size/File Types and Full Disk Access are gone from it (they're
+  in Settings; Show List is the toolbar button and ⌥⌘L). **Size Boxes By** is now listed like
+  Color By, and **Zoom Out** and **Go to Top** only show when you're zoomed in.
+- **Full Disk Access** is in Settings → General, with whether it's on.
+- **Right-click menus:**
+  - The path at the top: **Show in Finder** and **Copy Path** for the folder clicked.
+  - The gear and eye open their menus; the list button offers **Show List / Hide List**.
+  - Tab options (New Tab, Close Tab, Show/Hide Tab Bar) only show on the tab bar or blank space
+    in the toolbar.
+  - The list beside the map: **Hide List** from its header or empty space.
+  - On the map: a combined folder (or one that could be combined) offers **Combine Nested
+    Folders**, and a package or anything inside one offers **Show Packages as Files**.
+
 ## 2.16.0 (build 20) — 2026-12-04
 
 - **Count online-only files at full size.** New **Count Online-Only Files at Full Size** setting

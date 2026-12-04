@@ -65,6 +65,34 @@ enum SizeBy: String, CaseIterable, Identifiable {
     }
 }
 
+/// How online-only files and folders (in the cloud, not downloaded) are drawn.
+enum OnlineOnlyLook: String, CaseIterable, Identifiable {
+    /// Diagonal stripes across the box.
+    case hatched
+    /// A dotted outline around a slightly faded box.
+    case dotted
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hatched: "Hatched"
+        case .dotted: "Dotted outline"
+        }
+    }
+}
+
+/// What a scan leaves off its map (the Hide menu). Each scan has its own; new scans start with
+/// the defaults in Settings → Hide.
+struct HideRules: Codable, Equatable {
+    var freeSpace = false
+    var unaccounted = false
+    /// Live disk scans: leave out the "Still scanning" block so what's been read fills the map.
+    var unscanned = false
+    var hidden = false
+    var restricted = false
+
+    var count: Int { [freeSpace, unaccounted, unscanned, hidden, restricted].filter { $0 }.count }
+}
+
 /// How the map is drawn: corner rounding, spacing, text. Passed to layout and rendering.
 struct TreemapStyle: Equatable {
     static let defaultCornerRadius: Double = 4
@@ -96,6 +124,7 @@ struct TreemapStyle: Equatable {
     var sizeBy: SizeBy = .space
     /// Online-only files count at their full size (see `FilterOptions.fullSizeOnlineOnly`).
     var fullSizeOnlineOnly = false
+    var onlineLook: OnlineOnlyLook = .hatched
     var fileTypes: FileTypes = .standard
 
     /// Height of a folder's name strip.
@@ -104,6 +133,12 @@ struct TreemapStyle: Equatable {
     /// Whether a folder at `depth` (0 = top level of the view) shows its name.
     func showsFolderName(depth: Int) -> Bool {
         folderNameDepth == 0 || (folderNameDepth > 0 && depth < folderNameDepth)
+    }
+
+    /// With folder names shown only a few levels deep, the first level without names gets a
+    /// "…" strip instead, so it's clear there's more inside.
+    func showsEllipsis(depth: Int) -> Bool {
+        folderNameDepth > 0 && depth == folderNameDepth
     }
 }
 
@@ -120,12 +155,18 @@ final class Preferences {
     /// The list of the current folder's items, beside the map.
     var showList: Bool { didSet { defaults.set(showList, forKey: "showList") } }
     var animateZoom: Bool { didSet { defaults.set(animateZoom, forKey: "animateZoom") } }
+    // Hide defaults for new scans (Settings → Hide). Each scan keeps its own copy (`hideByScan`),
+    // changed from the Hide menu, so changing these doesn't touch scans already open or saved.
+    // (Before 2.17 these applied to every scan; the keys are the same.)
     var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
     var hideRestricted: Bool { didSet { defaults.set(hideRestricted, forKey: "hideRestricted") } }
     var hideFreeSpace: Bool { didSet { defaults.set(hideFreeSpace, forKey: "hideFreeSpace") } }
     var hideUnaccounted: Bool { didSet { defaults.set(hideUnaccounted, forKey: "hideUnaccounted") } }
-    /// Live disk scans: leave out the "Still scanning" block so what's been read fills the map.
     var hideUnscanned: Bool { didSet { defaults.set(hideUnscanned, forKey: "hideUnscanned") } }
+    /// Each scan's hide rules: scanned location → rules.
+    var hideByScan: [String: HideRules] {
+        didSet { defaults.set(try? JSONEncoder().encode(hideByScan), forKey: "hideByScan") }
+    }
     /// Items hidden with Hide, per scan: scanned location → hidden paths in it.
     var hiddenByScan: [String: [String]] { didSet { defaults.set(hiddenByScan, forKey: "hiddenByScan") } }
 
@@ -143,6 +184,7 @@ final class Preferences {
     /// Online-only files (cloud files that aren't downloaded) count at their full size instead
     /// of the space they take on disk (none).
     var fullSizeOnlineOnly: Bool { didSet { defaults.set(fullSizeOnlineOnly, forKey: "fullSizeOnlineOnly") } }
+    var onlineLook: OnlineOnlyLook { didSet { defaults.set(onlineLook.rawValue, forKey: "onlineLook") } }
     /// File-type categories for Color By File Type (Settings → File Types).
     var fileTypes: FileTypes {
         didSet { defaults.set(try? JSONEncoder().encode(fileTypes), forKey: "fileTypes") }
@@ -187,6 +229,7 @@ final class Preferences {
             d.removeObject(forKey: "ignoredPaths")
         }
         hiddenByScan = byScan
+        hideByScan = d.data(forKey: "hideByScan").flatMap { try? JSONDecoder().decode([String: HideRules].self, from: $0) } ?? [:]
         cornerRadius = d.double(forKey: "cornerRadius")
         boxGap = d.double(forKey: "boxGap")
         nestedPadding = d.double(forKey: "nestedPadding")
@@ -207,6 +250,7 @@ final class Preferences {
         listWidth = d.double(forKey: "listWidth")
         sizeBy = SizeBy(rawValue: d.string(forKey: "sizeBy") ?? "") ?? .space
         fullSizeOnlineOnly = d.bool(forKey: "fullSizeOnlineOnly")
+        onlineLook = OnlineOnlyLook(rawValue: d.string(forKey: "onlineLook") ?? "") ?? .hatched
         fileTypes = d.data(forKey: "fileTypes").flatMap { try? JSONDecoder().decode(FileTypes.self, from: $0) } ?? .standard
         homeSidebarWidth = d.double(forKey: "homeSidebarWidth")
     }
@@ -215,7 +259,7 @@ final class Preferences {
         TreemapStyle(cornerRadius: cornerRadius, boxGap: boxGap, nestedPadding: nestedPadding, fileGap: fileGap,
                      textScale: textScale, showFileNames: showFileNames, folderNameDepth: folderNameDepth,
                      combineChains: combineChains, packagesAsFiles: packagesAsFiles, sizeBy: sizeBy,
-                     fullSizeOnlineOnly: fullSizeOnlineOnly, fileTypes: fileTypes)
+                     fullSizeOnlineOnly: fullSizeOnlineOnly, onlineLook: onlineLook, fileTypes: fileTypes)
     }
 
     /// Puts rounding, spacing and text back the way they come.
@@ -231,11 +275,29 @@ final class Preferences {
         packagesAsFiles = false
     }
 
-    /// The hide settings for the scan of `scan` (its own hidden items plus the app-wide toggles).
+    /// The hide settings for the scan of `scan`: its own rules and hidden items.
     func filter(for scan: String) -> FilterOptions {
-        FilterOptions(hideHidden: hideHidden, hideRestricted: hideRestricted,
-                      hideFreeSpace: hideFreeSpace, hideUnaccounted: hideUnaccounted,
-                      fullSizeOnlineOnly: fullSizeOnlineOnly, ignoredPaths: Set(hiddenPaths(in: scan)))
+        let h = hideRules(in: scan)
+        return FilterOptions(hideHidden: h.hidden, hideRestricted: h.restricted,
+                             hideFreeSpace: h.freeSpace, hideUnaccounted: h.unaccounted,
+                             fullSizeOnlineOnly: fullSizeOnlineOnly, ignoredPaths: Set(hiddenPaths(in: scan)))
+    }
+
+    /// The defaults new scans start with (Settings → Hide).
+    var defaultHideRules: HideRules {
+        HideRules(freeSpace: hideFreeSpace, unaccounted: hideUnaccounted, unscanned: hideUnscanned,
+                  hidden: hideHidden, restricted: hideRestricted)
+    }
+
+    /// The hide rules of the scan of `scan` (the defaults until it has its own).
+    func hideRules(in scan: String) -> HideRules { hideByScan[scan] ?? defaultHideRules }
+
+    func setHideRules(_ rules: HideRules, in scan: String) { hideByScan[scan] = rules }
+
+    /// Gives a scan its own copy of the current defaults, if it doesn't have rules yet, so later
+    /// changes to the defaults leave it alone. Called when a scan starts or is restored.
+    func adoptHideRules(for scan: String) {
+        if hideByScan[scan] == nil { hideByScan[scan] = defaultHideRules }
     }
 
     /// Items hidden in the scan of `scan`.
@@ -252,9 +314,15 @@ final class Preferences {
         hiddenByScan[scan] = list.isEmpty ? nil : list
     }
 
-    /// Unhides everything in one scan (also when the scan is closed).
+    /// Unhides everything in one scan.
     func clearIgnored(in scan: String) {
         hiddenByScan[scan] = nil
+    }
+
+    /// Forgets a closed scan's hidden items and hide rules.
+    func forgetScan(_ scan: String) {
+        hiddenByScan[scan] = nil
+        hideByScan[scan] = nil
     }
 
     static func path(_ p: String, isInside scan: String) -> Bool {

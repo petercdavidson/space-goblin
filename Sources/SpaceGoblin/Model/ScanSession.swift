@@ -74,6 +74,8 @@ final class ScanSession: Identifiable {
 
     /// Returns nil if the path can't be read.
     init?(path: String) {
+        // A new scan starts with the default hide rules (a rescan keeps the ones it had).
+        Preferences.shared.adoptHideRules(for: Scanner.canonicalPath(path))
         let scanner = Scanner(path: path, filter: Preferences.shared.filter(for: Scanner.canonicalPath(path)), live: true)
         guard let root = scanner.root else { return nil }
         self.scanner = scanner
@@ -99,6 +101,7 @@ final class ScanSession: Identifiable {
         path = a.path
         root = a.root
         isVolume = a.isVolume
+        Preferences.shared.adoptHideRules(for: a.path)
         estimate = a.isComplete || !a.isVolume ? nil : Scanner.usedSpace(onVolume: a.path)
         appliedFilter = Preferences.shared.filter(for: a.path)
         if !a.isComplete { ScanSession.countPendingSubdirs(root) }

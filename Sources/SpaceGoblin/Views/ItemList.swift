@@ -37,7 +37,8 @@ struct ItemList: View {
                 }
                 .tableStyle(.inset)
                 .contextMenu(forSelectionType: Row.ID.self) { ids in
-                    if let node = node(ids) { menu(node) }
+                    // Right-clicking empty space below the rows offers to hide the list.
+                    if let node = node(ids) { menu(node) } else { hideListButton }
                 } primaryAction: { ids in
                     guard let node = node(ids) else { return }
                     if node.isDirectory { model.zoom(into: node) } else { model.perform(.quickLook, on: node) }
@@ -59,9 +60,15 @@ struct ItemList: View {
                     .font(.callout)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .contextMenu { hideListButton }
                 }
             }
         }
+    }
+
+    private var hideListButton: some View {
+        Button("Hide List") { Preferences.shared.showList = false }
     }
 
     private func header(_ focus: FileNode) -> some View {
@@ -73,6 +80,8 @@ struct ItemList: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .contextMenu { hideListButton }
     }
 
     private func nameCell(_ node: FileNode) -> some View {

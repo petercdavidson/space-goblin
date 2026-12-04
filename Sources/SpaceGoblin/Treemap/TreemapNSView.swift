@@ -34,14 +34,25 @@ final class TreemapNSView: NSView {
     private var magnifyAccumulator: CGFloat = 0
 
     private struct Transition {
-        enum Kind { case zoomIn, zoomOut }
+        enum Kind { case zoomIn, zoomOut, morph }
         let start: CFTimeInterval
         let duration: CFTimeInterval
         let kind: Kind
         let oldImage: CGImage
         let newImage: CGImage
         /// Zoom in: the target's rect in the old layout. Zoom out: the old root's rect in the new layout.
-        let rect: CGRect
+        var rect: CGRect = .zero
+        /// Morph: the boxes moving from the old layout to the new one, drawn in order.
+        var pieces: [MorphPiece] = []
+    }
+
+    /// One box in a morph: it slides and resizes from its old rect to its new one, its old
+    /// picture fading into its new one. A box that went away shrinks away; a new one grows in.
+    private struct MorphPiece {
+        let from: CGRect?
+        let to: CGRect?
+        let oldSlice: CGImage?
+        let newSlice: CGImage?
     }
 
     private var transition: Transition?
@@ -81,6 +92,7 @@ final class TreemapNSView: NSView {
                 style newStyle: TreemapStyle = TreemapStyle()) {
         animate = newAnimate
         let styleChanged = newStyle != style
+        let oldStyle = style
         style = newStyle
         let estimateChanged = scanEstimate != self.scanEstimate
         self.scanEstimate = scanEstimate
@@ -99,9 +111,18 @@ final class TreemapNSView: NSView {
             }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         } else if newVersion != version || newMode != colorMode || estimateChanged || styleChanged {
+            // Something was hidden or shown again (or a setting moved boxes around): slide the
+            // boxes to their new places so it's easy to see what changed. Live-scan refreshes
+            // cut straight to the new layout.
+            let morph = animate && !scanning && !wasScanning && !estimateChanged
+                && (newVersion != version || Self.movesBoxes(style: newStyle, from: oldStyle))
+            let oldItems = items, oldImage = image, oldSize = layoutSize
             version = newVersion
             colorMode = newMode
-            rebuild()  // live-scan refreshes cut straight to the new layout
+            rebuild()
+            if morph, let oldImage, let newImage = image, oldSize == layoutSize {
+                startMorph(oldItems: oldItems, oldImage: oldImage, newImage: newImage)
+            }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         }
         if newSelection !== selection || rootChanged {
@@ -286,6 +307,51 @@ final class TreemapNSView: NSView {
         needsDisplay = true
     }
 
+    /// Settings that hide, show or regroup boxes, as opposed to ones dragged on a slider.
+    private static func movesBoxes(style a: TreemapStyle, from b: TreemapStyle) -> Bool {
+        a.sizeBy != b.sizeBy || a.fullSizeOnlineOnly != b.fullSizeOnlineOnly || a.packagesAsFiles != b.packagesAsFiles
+            || a.combineChains != b.combineChains || a.folderNameDepth != b.folderNameDepth
+    }
+
+    /// Morphs the top two levels of boxes from `oldItems` to the current layout.
+    private func startMorph(oldItems: [TreemapItem], oldImage: CGImage, newImage: CGImage) {
+        struct Key: Hashable { let node: ObjectIdentifier; let kind: TreemapItem.Kind }
+        func key(_ it: TreemapItem) -> Key { Key(node: ObjectIdentifier(it.node), kind: it.kind) }
+        // Deeper boxes ride along inside their parents' pictures; tiny ones aren't worth a piece.
+        func eligible(_ it: TreemapItem) -> Bool { it.depth == 0 || (it.depth == 1 && it.rect.width * it.rect.height >= 400) }
+        let olds = oldItems.filter(eligible)
+        let news = items.filter(eligible)
+        guard olds.count + news.count < 1500 else { return }
+        var oldByKey: [Key: TreemapItem] = [:]
+        for it in olds { oldByKey[key(it)] = it }
+        let newKeys = Set(news.map(key))
+        var changed = false
+        func slice(_ img: CGImage, _ r: CGRect) -> CGImage? {
+            let s = layoutScale
+            return img.cropping(to: CGRect(x: r.minX * s, y: r.minY * s, width: r.width * s, height: r.height * s).integral)
+        }
+        var pieces: [MorphPiece] = []
+        for depth in 0...1 {
+            for it in news where it.depth == depth {
+                let old = oldByKey[key(it)]
+                if old?.rect != it.rect { changed = true }
+                pieces.append(MorphPiece(from: old?.rect, to: it.rect, oldSlice: old.flatMap { slice(oldImage, $0.rect) },
+                                         newSlice: slice(newImage, it.rect)))
+            }
+            // Boxes that went away go on top, so they're seen shrinking away.
+            for it in olds where it.depth == depth && !newKeys.contains(key(it)) {
+                changed = true
+                pieces.append(MorphPiece(from: it.rect, to: nil, oldSlice: slice(oldImage, it.rect), newSlice: nil))
+            }
+        }
+        guard changed else { return }
+        var t = Transition(start: CACurrentMediaTime(), duration: 0.38, kind: .morph, oldImage: oldImage, newImage: newImage)
+        t.pieces = pieces
+        transition = t
+        startDisplayLink()
+        needsDisplay = true
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
         let now = CACurrentMediaTime()
         if let t = transition, now - t.start >= t.duration { transition = nil }
@@ -300,6 +366,23 @@ final class TreemapNSView: NSView {
         let raw = min(1, max(0, (CACurrentMediaTime() - tr.start) / tr.duration))
         let t = CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
         let b = CGRect(origin: .zero, size: layoutSize)
+        if tr.kind == .morph {
+            func point(_ r: CGRect) -> CGRect { CGRect(x: r.midX, y: r.midY, width: 0, height: 0) }
+            for p in tr.pieces {
+                switch (p.from, p.to) {
+                case let (from?, to?):
+                    let frame = lerp(from, to, t)
+                    if let n = p.newSlice { drawImage(n, in: frame, ctx: ctx) }
+                    if let o = p.oldSlice { drawImage(o, in: frame, ctx: ctx, alpha: 1 - t) }
+                case let (nil, to?):
+                    if let n = p.newSlice { drawImage(n, in: lerp(point(to), to, t), ctx: ctx, alpha: t) }
+                case let (from?, nil):
+                    if let o = p.oldSlice { drawImage(o, in: lerp(from, point(from), t), ctx: ctx, alpha: 1 - t) }
+                case (nil, nil): break
+                }
+            }
+            return
+        }
         if tr.kind == .zoomIn {
             let frame = lerp(tr.rect, b, t)
             drawImage(tr.oldImage, in: mapRect(b, from: tr.rect, to: frame), ctx: ctx)
@@ -531,6 +614,28 @@ final class TreemapNSView: NSView {
         }
         menu.addItem(.separator())
         add("Copy Path", .copyPath, symbol: "doc.on.doc")
+
+        // Map settings that apply to what was clicked.
+        var toggles: [NSMenuItem] = []
+        func toggle(_ title: String, _ key: ReferenceWritableKeyPath<Preferences, Bool>) {
+            let prefs = Preferences.shared
+            let mi = ClosureMenuItem(title) { prefs[keyPath: key].toggle() }
+            mi.state = prefs[keyPath: key] ? .on : .off
+            toggles.append(mi)
+        }
+        // A combined folder ("a/b/c"), or one that would be combined with the setting on.
+        if item.kind == .directory && (item.chainEnd != nil
+            || TreemapLayout.chainEnd(of: node, sizeBy: style.sizeBy, packagesAsFiles: style.packagesAsFiles) != nil) {
+            toggle("Combine Nested Folders", \.combineChains)
+        }
+        // A package, or anything inside one.
+        if node.ancestry.contains(where: { $0.flags.contains(.package) }) {
+            toggle("Show Packages as Files", \.packagesAsFiles)
+        }
+        if !toggles.isEmpty {
+            menu.addItem(.separator())
+            toggles.forEach(menu.addItem)
+        }
         return menu
     }
 

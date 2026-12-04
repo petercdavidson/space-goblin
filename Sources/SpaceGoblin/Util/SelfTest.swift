@@ -292,8 +292,12 @@ enum SelfTest {
                 style = TreemapStyle()
                 style.folderNameDepth = 1
                 let shallow = TreemapLayout.build(root: top, bounds: box, style: style)
-                check(shallow.first { $0.node === a }?.hasHeader == true && shallow.first { $0.node === b }?.hasHeader == false,
-                      "folder names only down to the chosen level")
+                let sa = shallow.first { $0.node === a }, sb = shallow.first { $0.node === b }
+                check(sa?.hasHeader == true && sa?.ellipsisHeader == false && sb?.hasHeader == true && sb?.ellipsisHeader == true,
+                      "folder names down to the chosen level, then a “…” strip")
+                style.folderNameDepth = 0
+                check(TreemapLayout.build(root: top, bounds: box, style: style).allSatisfy { !$0.ellipsisHeader },
+                      "no “…” strips with folder names at all levels")
                 style.folderNameDepth = -1
                 check(!TreemapLayout.build(root: top, bounds: box, style: style).contains { $0.hasHeader },
                       "folder names off removes all folder name strips")

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -76,6 +77,9 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { prefs.showList.toggle() } label: { Label("List", systemImage: "sidebar.right") }
                     .help(prefs.showList ? "Hide the list of items (⌥⌘L)" : "Show the items in this folder as a list (⌥⌘L)")
+                    .contextMenu {
+                        Button(prefs.showList ? "Hide List" : "Show List") { prefs.showList.toggle() }
+                    }
             }
         }
     }
@@ -158,6 +162,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Bindable private var prefs = Preferences.shared
+    @State private var hasFullDiskAccess = Permissions.hasFullDiskAccess()
 
     var body: some View {
         Form {
@@ -166,11 +171,15 @@ private struct GeneralSettings: View {
                     ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
                 }
                 Toggle("Count online-only files at full size", isOn: $prefs.fullSizeOnlineOnly)
+                Picker("Draw online-only items", selection: $prefs.onlineLook) {
+                    ForEach(OnlineOnlyLook.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!prefs.fullSizeOnlineOnly)
                 Picker("Color by", selection: $prefs.colorMode) {
                     ForEach(ColorMode.allCases) { Text($0.title).tag($0) }
                 }
             } footer: {
-Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take. Online-only files (in Dropbox, iCloud Drive and the like, not downloaded) take no space on this Mac; counting them at full size shows them at the size they’d take if downloaded, striped. A disk scan’s progress still goes by space on disk.")
+Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take. Online-only files (in Dropbox, iCloud Drive and the like, not downloaded) take no space on this Mac; counting them at full size shows them (and folders holding nothing else) at the size they’d take if downloaded, hatched or with a dotted outline. A disk scan’s progress still goes by space on disk.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("While Scanning") {
@@ -182,12 +191,31 @@ Text("Number of Files sizes each box by how many files are inside it, instead of
                     Text("Calm (about once a second)").tag(LiveUpdates.calm)
                 }
             }
-            Section("Behavior") {
-                Toggle("Animate zooming", isOn: $prefs.animateZoom)
+            Section {
+                Toggle("Animate zooming and hiding", isOn: $prefs.animateZoom)
+            } header: {
+                Text("Behavior")
+            } footer: {
+                Text("When something is hidden or shown again, the boxes slide to their new places, so it’s easy to see what changed.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                LabeledContent("Full Disk Access") {
+                    HStack(spacing: 8) {
+                        Text(hasFullDiskAccess ? "On" : "Off").foregroundStyle(hasFullDiskAccess ? Color.secondary : Color.orange)
+                        Button("Open Privacy Settings…") { Permissions.openFullDiskAccessSettings() }
+                    }
+                }
+            } footer: {
+                Text("Without Full Disk Access, macOS keeps some folders (Mail, Safari, other apps’ data) closed and their space isn’t counted. Relaunch Space Goblin after turning it on.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            hasFullDiskAccess = Permissions.hasFullDiskAccess()
+        }
     }
 }
 
@@ -336,36 +364,24 @@ private struct FileTypeRow: View {
     }
 }
 
+/// The hide rules new scans start with. Each scan keeps its own, changed from the Hide menu
+/// (the eye in the toolbar), along with the items hidden in it.
 private struct HideSettings: View {
     @Bindable private var prefs = Preferences.shared
 
     var body: some View {
         Form {
-            Section("Hide") {
+            Section {
                 Toggle("Free space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
                 Toggle("Still-scanning space (while a disk scan runs)", isOn: $prefs.hideUnscanned)
                 Toggle("Hidden files", isOn: $prefs.hideHidden)
                 Toggle("Restricted files (owned by other users or the system)", isOn: $prefs.hideRestricted)
-            }
-            if prefs.hiddenByScan.isEmpty {
-                Section("Items You’ve Hidden") {
-                    Text("Nothing hidden. Right-click an item in the treemap and choose Hide. Hidden items belong to the scan they were hidden in.")
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                ForEach(prefs.hiddenByScan.keys.sorted(), id: \.self) { scan in
-                    Section("Hidden in \(Fmt.abbreviate(scan))") {
-                        ForEach(prefs.hiddenPaths(in: scan), id: \.self) { path in
-                            HStack {
-                                Text(Fmt.abbreviate(path)).lineLimit(1).truncationMode(.middle)
-                                Spacer()
-                                Button("Remove") { prefs.unignore(path, in: scan) }
-                            }
-                        }
-                        Button("Unhide All in This Scan") { prefs.clearIgnored(in: scan) }
-                    }
-                }
+            } header: {
+                Text("Hide in New Scans")
+            } footer: {
+                Text("These are where new scans start. Scans that are already open or saved keep their own settings: change those, and unhide items you’ve hidden, from the Hide menu (the eye) in the scan’s toolbar.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

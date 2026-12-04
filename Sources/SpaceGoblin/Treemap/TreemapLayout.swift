@@ -30,6 +30,9 @@ struct TreemapItem {
     var expanded = false
     /// Directory drawn with a name strip at the top.
     var hasHeader = false
+    /// The strip says "…" instead of the name: the first level whose names are hidden
+    /// (`TreemapStyle.showsEllipsis`).
+    var ellipsisHeader = false
     /// Combined folders (`TreemapStyle.combineChains`): the innermost folder of the chain that
     /// starts at `node`. Its children are what's drawn inside.
     var chainEnd: FileNode?
@@ -212,7 +215,8 @@ enum TreemapLayout {
                     }
                 }
                 let idx = items.count
-                let header = style.showsFolderName(depth: depth)
+                let ellipsis = style.showsEllipsis(depth: depth)
+                let header = style.showsFolderName(depth: depth) || ellipsis
                 let canExpand = header
                     ? r.width >= 2 * pad + 16 && r.height >= headerH + 8
                     : r.width >= 2 * pad + 8 && r.height >= 2 * pad + 8
@@ -220,6 +224,7 @@ enum TreemapLayout {
                 item.parent = parent
                 item.expanded = canExpand
                 item.hasHeader = header
+                item.ellipsisHeader = ellipsis
                 item.chainEnd = end
                 items.append(item)
                 if canExpand {

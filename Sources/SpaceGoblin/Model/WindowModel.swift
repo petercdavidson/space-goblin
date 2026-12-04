@@ -47,7 +47,7 @@ final class WindowModel {
     var isScanning: Bool { session?.isScanning == true }
     /// During a live disk scan, the bytes in use on the disk (the treemap's full size), unless
     /// the "Still scanning" block is hidden.
-    var scanEstimate: Int64? { session?.isPartial == true && !prefs.hideUnscanned ? session?.estimate : nil }
+    var scanEstimate: Int64? { session.flatMap { $0.isPartial && !prefs.hideRules(in: $0.path).unscanned ? $0.estimate : nil } }
 
     var title: String {
         switch screen {
@@ -129,7 +129,7 @@ final class WindowModel {
     /// Forgets a session's results (stopping it if it's still scanning).
     func close(_ s: ScanSession) {
         store.close(s)
-        prefs.clearIgnored(in: s.path)  // hidden items belong to the scan
+        prefs.forgetScan(s.path)  // hidden items and hide rules belong to the scan
         lastFocus[s.id] = nil
         if session === s {
             session = nil
