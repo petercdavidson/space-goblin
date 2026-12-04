@@ -24,6 +24,10 @@ struct TreemapItem {
     let category: Int
     var aggregateCount = 0
     var aggregateSize: Int64 = 0
+    /// For `.aggregate`: the files shown in the lumped items (Size By: Number of Files).
+    var aggregateFiles = 0
+    /// For `.aggregate`: every lumped item is online-only (drawn hatched or dotted like them).
+    var aggregateOnline = false
     /// Index of the enclosing directory item, or -1.
     var parent = -1
     /// Directory drawn with its children inside.
@@ -132,11 +136,15 @@ enum TreemapLayout {
         var aggCount = 0
         var aggMeasure: Int64 = 0
         var aggSize: Int64 = 0
+        var aggFiles = 0
+        var aggOnline = true
         for k in kids {
             if Double(measure(k, by)) * scale < minArea {
                 aggCount += 1
                 aggMeasure += measure(k, by)
                 aggSize += k.displaySize
+                aggFiles += k.displayCount
+                if !k.isOnlineOnly { aggOnline = false }
             } else {
                 shown.append(k)
             }
@@ -169,6 +177,8 @@ enum TreemapLayout {
                 var item = TreemapItem(kind: .aggregate, node: node, rect: r, depth: depth, colorIndex: ci, category: category ?? FileTypes.other)
                 item.aggregateCount = aggCount
                 item.aggregateSize = aggSize
+                item.aggregateFiles = aggFiles
+                item.aggregateOnline = aggOnline
                 item.parent = parent
                 items.append(item)
                 continue

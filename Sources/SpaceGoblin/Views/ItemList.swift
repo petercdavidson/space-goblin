@@ -6,13 +6,18 @@ import SwiftUI
 /// Items too small to draw (or not read yet) are listed too.
 struct ItemList: View {
     let model: WindowModel
-    @State private var sortOrder = [KeyPathComparator(\Row.size, order: .reverse)]
+    @State private var sortOrder = [KeyPathComparator(\Row.amount, order: .reverse)]
 
     struct Row: Identifiable {
         let node: FileNode
         var id: ObjectIdentifier { ObjectIdentifier(node) }
         var name: String { node.name }
-        var size: Int64 { node.displaySize }
+        /// Size, or with Size By: Number of Files, the file count, as on the map.
+        let amount: Int64
+        init(node: FileNode, sizeBy: SizeBy) {
+            self.node = node
+            amount = TreemapLayout.measure(node, sizeBy)
+        }
     }
 
     var body: some View {
@@ -20,15 +25,16 @@ struct ItemList: View {
         let _ = model.treeVersion
         if let focus = model.focus {
             let kids = focus.children.filter { !$0.flags.contains(.excluded) }
-            let rows = kids.filter { !$0.isPseudo }.map(Row.init).sorted(using: sortOrder)
+            let byFiles = Preferences.shared.sizeBy == .items
+            let rows = kids.filter { !$0.isPseudo }.map { Row(node: $0, sizeBy: Preferences.shared.sizeBy) }.sorted(using: sortOrder)
             let pseudo = kids.filter(\.isPseudo)
             VStack(spacing: 0) {
                 header(focus)
                 Divider()
                 Table(rows, selection: selection, sortOrder: $sortOrder) {
                     TableColumn("Name", value: \.name) { row in nameCell(row.node) }
-                    TableColumn("Size", value: \.size) { row in
-                        Text(Fmt.size(row.size))
+                    TableColumn(byFiles ? "Files" : "Size", value: \.amount) { row in
+                        Text(Fmt.amount(row.node))
                             .monospacedDigit()
                             .foregroundStyle(row.node.flags.contains(.scanning) ? .secondary : .primary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -55,6 +61,14 @@ struct ItemList: View {
                                 Text(Fmt.size(p.displaySize)).monospacedDigit()
                             }
                             .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                            .contextMenu {
+                                Button(p.kind == .freeSpace ? "Hide Free Space" : "Hide Unreadable & System Space") {
+                                    model.hideBlocks(p.kind == .freeSpace ? .freeSpace : .unaccounted)
+                                }
+                                Divider()
+                                hideListButton
+                            }
                         }
                     }
                     .font(.callout)
@@ -76,7 +90,7 @@ struct ItemList: View {
             Image(nsImage: Icons.icon(forPath: focus.path)).resizable().frame(width: 20, height: 20)
             Text(focus.displayName).font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 6)
-            Text(Fmt.size(focus.usedDisplaySize)).font(.headline).monospacedDigit()
+            Text(Fmt.amount(focus, used: true)).font(.headline).monospacedDigit()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

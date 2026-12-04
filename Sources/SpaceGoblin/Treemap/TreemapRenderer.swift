@@ -138,9 +138,7 @@ enum TreemapRenderer {
                 // The first level whose names are hidden: "…", so it's clear there's more inside.
                 drawHeader(name: "…", amount: "", in: r, fill: fill)
             } else if item.hasHeader && !item.ellipsisHeader && r.width >= 26 * k && r.height >= 13 * k {
-                let amount = style.sizeBy == .items
-                    ? Fmt.count(item.node.displayCount) + (item.node.displayCount == 1 ? " file" : " files")
-                    : Fmt.size(item.node.displaySize)
+                let amount = style.sizeBy == .items ? Fmt.files(item.node.displayCount) : Fmt.size(item.node.displaySize)
                 drawHeader(name: item.label, amount: amount, in: r, fill: fill)
             }
 
@@ -219,13 +217,18 @@ enum TreemapRenderer {
             }
 
         case .aggregate:
-            let base: RGB = (mode == .folder
+            // All online-only: hatched, or faded with a dotted outline, like the items in it.
+            let online = item.aggregateOnline
+            let dotted = online && style.onlineLook == .dotted
+            var base: RGB = (mode == .folder
                 ? Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth + 1, mode: mode)
                 : Palette.folderGray.mix(.white, 0.25)).muted(muted)
+            if dotted { base = base.mix(Palette.background, 0.3) }
             let path = roundedPath(r, radius: smallRadius)
             ctx.addPath(path)
             ctx.setFillColor(base.cg())
             ctx.fillPath()
+            if online && !dotted && r.width >= 4 && r.height >= 4 { drawOnlineStripes(in: r, clip: path, fill: base, ctx: ctx) }
             // Fine grid conveys "lots of tiny things".
             let n = max(1, item.aggregateCount)
             let cell = min(10, max(3, (Double(r.width * r.height) / Double(n)).squareRoot()))
@@ -243,9 +246,13 @@ enum TreemapRenderer {
             ctx.strokePath()
             ctx.restoreGState()
             ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: smallRadius - 0.5))
-            ctx.setStrokeColor(base.mix(.black, 0.3).cg())
-            ctx.setLineWidth(1)
-            ctx.strokePath()
+            if dotted {
+                strokeDotted(base, ctx: ctx)
+            } else {
+                ctx.setStrokeColor(base.mix(.black, 0.3).cg())
+                ctx.setLineWidth(1)
+                ctx.strokePath()
+            }
             if !style.showFileNames {
             } else if r.width >= 56 * k && r.height >= 30 * k {
                 drawPill(lines: ["\(Fmt.count(item.aggregateCount)) items", Fmt.size(item.aggregateSize)], in: r, ctx: ctx)

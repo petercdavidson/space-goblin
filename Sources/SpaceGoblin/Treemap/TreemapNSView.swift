@@ -13,6 +13,8 @@ final class TreemapNSView: NSView {
     var onZoomIn: ((FileNode) -> Void)?
     var onZoomOut: (() -> Void)?
     var onAction: ((TreemapAction, FileNode) -> Void)?
+    /// Hide a whole kind of block in this scan (right-click on free space and the like).
+    var onHideBlock: ((TreemapItem.Kind) -> Void)?
     /// After each layout: the color index of each top-level item, and of the small-items cell
     /// (for the list beside the map).
     var onLayout: (([ObjectIdentifier: Int], Int?) -> Void)?
@@ -580,6 +582,13 @@ final class TreemapNSView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         guard let idx = itemIndex(at: p) else { return nil }
         let item = items[idx]
+        // Free space, unreadable & system space and the still-scanning block: just Hide.
+        if let title = blockHideTitle(item.kind) {
+            let menu = NSMenu()
+            let kind = item.kind
+            menu.addItem(ClosureMenuItem(title) { [weak self] in self?.onHideBlock?(kind) })
+            return menu
+        }
         guard item.kind == .file || item.kind == .directory || item.kind == .aggregate else { return nil }
         let node = item.node
         let actionable = isActionable(item)
@@ -588,7 +597,7 @@ final class TreemapNSView: NSView {
         let menu = NSMenu()
         let title = item.kind == .aggregate
             ? "\(Fmt.count(item.aggregateCount)) small items in “\(node.displayName)”"
-            : "\(node.displayName) — \(Fmt.size(node.displaySize))"
+            : "\(item.label) — \(Fmt.amount(node))"
         let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
@@ -623,9 +632,8 @@ final class TreemapNSView: NSView {
             mi.state = prefs[keyPath: key] ? .on : .off
             toggles.append(mi)
         }
-        // A combined folder ("a/b/c"), or one that would be combined with the setting on.
-        if item.kind == .directory && (item.chainEnd != nil
-            || TreemapLayout.chainEnd(of: node, sizeBy: style.sizeBy, packagesAsFiles: style.packagesAsFiles) != nil) {
+        // A combined folder ("a/b/c"), or any folder that would be combined with the setting on.
+        if item.kind == .directory && (item.chainEnd != nil || wouldCombine(node)) {
             toggle("Combine Nested Folders", \.combineChains)
         }
         // A package, or anything inside one.
@@ -637,6 +645,25 @@ final class TreemapNSView: NSView {
             toggles.forEach(menu.addItem)
         }
         return menu
+    }
+
+    private func blockHideTitle(_ kind: TreemapItem.Kind) -> String? {
+        switch kind {
+        case .freeSpace: "Hide Free Space"
+        case .unaccounted: "Hide Unreadable & System Space"
+        case .unscanned: "Hide Still Scanning Space"
+        default: nil
+        }
+    }
+
+    /// Whether a folder is part of a chain Combine Nested Folders would draw as one box
+    /// ("a/b/c"): it holds just one folder, or it's the only thing in a folder that does (and
+    /// that folder isn't the one the map shows).
+    private func wouldCombine(_ node: FileNode) -> Bool {
+        let end = { (n: FileNode) in TreemapLayout.chainEnd(of: n, sizeBy: self.style.sizeBy, packagesAsFiles: self.style.packagesAsFiles) }
+        if end(node) != nil { return true }
+        guard let parent = node.parent, parent !== root, !TreemapLayout.drawsAsFile(parent, style) else { return false }
+        return end(parent) != nil
     }
 
     @objc private func menuAction(_ sender: NSMenuItem) {

@@ -254,6 +254,20 @@ final class WindowModel {
         perform(action, on: node)
     }
 
+    /// Hides a whole kind of block in this scan (free space, unreadable & system space, or the
+    /// still-scanning block), as the Hide menu's toggles do.
+    func hideBlocks(_ kind: TreemapItem.Kind) {
+        guard let scan = session?.path else { return }
+        var r = prefs.hideRules(in: scan)
+        switch kind {
+        case .freeSpace: r.freeSpace = true
+        case .unaccounted: r.unaccounted = true
+        case .unscanned: r.unscanned = true
+        default: return
+        }
+        prefs.setHideRules(r, in: scan)
+    }
+
     func ignore(_ node: FileNode) {
         guard !node.isRoot, let scan = session?.path else { return }
         prefs.ignore(node.path, in: scan)

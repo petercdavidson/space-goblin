@@ -132,6 +132,7 @@ struct TreemapRepresentable: NSViewRepresentable {
         v.onZoomIn = { [weak model] node in model?.zoom(into: node) }
         v.onZoomOut = { [weak model] in model?.zoomOut() }
         v.onAction = { [weak model] action, node in model?.perform(action, on: node) }
+        v.onHideBlock = { [weak model] kind in model?.hideBlocks(kind) }
         v.onLayout = { [weak model] colors, others in model?.mapColors = (colors, others) }
         model.treemapView = v
         return v
@@ -201,7 +202,7 @@ struct BreadcrumbBar: View {
                     .fontWeight(isLast ? .semibold : .regular)
                     .lineLimit(1)
                 if isLast {
-                    Text(Fmt.size(node.usedDisplaySize))
+                    Text(Fmt.amount(node, used: true))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -211,9 +212,9 @@ struct BreadcrumbBar: View {
         }
         .buttonStyle(.plain)
         .help(node.path)
-        .contextMenu {
-            Button("Show in Finder") { model.perform(.reveal, on: node) }
-            Button("Copy Path") { model.perform(.copyPath, on: node) }
+        .toolbarContextMenu {
+            [ClosureMenuItem("Show in Finder") { model.perform(.reveal, on: node) },
+             ClosureMenuItem("Copy Path") { model.perform(.copyPath, on: node) }]
         }
     }
 }
@@ -257,7 +258,7 @@ struct OptionsMenuItems: View {
         }
         .pickerStyle(.inline)
         Divider()
-        Toggle("Count Online-Only Files at Full Size", isOn: $prefs.fullSizeOnlineOnly)
+        Toggle("Show Online-Only Files at Full Size", isOn: $prefs.fullSizeOnlineOnly)
         Toggle("Show File Names", isOn: $prefs.showFileNames)
         Picker("Show Folder Names", selection: $prefs.folderNameDepth) {
             ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
@@ -392,6 +393,7 @@ struct HoverCard: View {
             }
             Divider()
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+                if byFiles { filesRow }
                 GridRow {
                     label("Size")
                     HStack(spacing: 6) {
@@ -401,12 +403,7 @@ struct HoverCard: View {
                         }
                     }
                 }
-                if item.kind == .directory {
-                    GridRow {
-                        label("Files")
-                        Text(Fmt.count(item.node.fileCount)).monospacedDigit()
-                    }
-                }
+                if !byFiles { filesRow }
                 if (item.kind == .directory || item.kind == .file) && item.node.onlineSize > 0 {
                     GridRow {
                         label("Online-only")
@@ -448,6 +445,27 @@ struct HoverCard: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.12)))
         .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+    }
+
+    private var byFiles: Bool { Preferences.shared.sizeBy == .items }
+
+    /// The files in a folder (or in the small items lumped together), with their share of the
+    /// files in the folder shown on the map.
+    @ViewBuilder private var filesRow: some View {
+        let files: Int? = item.kind == .directory ? item.node.displayCount
+            : item.kind == .aggregate ? item.aggregateFiles
+            : item.kind == .file && byFiles ? 1 : nil
+        if let files {
+            GridRow {
+                label("Files")
+                HStack(spacing: 6) {
+                    Text(Fmt.count(files)).monospacedDigit()
+                    if let focus, focus.displayCount > 0 {
+                        Text(Fmt.percent(Int64(files), of: Int64(focus.displayCount))).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var badges: some View {
@@ -680,7 +698,10 @@ struct StatusBar: View {
         let _ = model.treeVersion  // see BreadcrumbBar
         HStack(spacing: 12) {
             if let focus = model.focus {
-                Text("\(Fmt.size(focus.usedDisplaySize)) · \(Fmt.count(Preferences.shared.sizeBy == .items ? focus.displayCount : focus.fileCount)) files\(focus.flags.contains(.scanning) ? " so far" : "")")
+                let byFiles = Preferences.shared.sizeBy == .items
+                let size = Fmt.size(focus.usedDisplaySize)
+                let files = Fmt.files(byFiles ? focus.displayCount : focus.fileCount)
+                Text((byFiles ? "\(files) · \(size)" : "\(size) · \(files)") + (focus.flags.contains(.scanning) ? " so far" : ""))
                     .monospacedDigit()
             }
             if let r = model.result {
@@ -698,7 +719,7 @@ struct StatusBar: View {
                 HStack(spacing: 5) {
                     Image(nsImage: Icons.icon(forPath: s.path)).resizable().frame(width: 14, height: 14)
                     Text(s.displayName).lineLimit(1).truncationMode(.middle)
-                    Text(Fmt.size(s.displaySize)).foregroundStyle(.secondary).monospacedDigit()
+                    Text(Fmt.amount(s)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 .frame(maxWidth: 360, alignment: .trailing)
             } else {

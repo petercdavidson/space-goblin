@@ -60,15 +60,21 @@ enum WindowTabs {
                 showMenu(for: w, tab: clickedTab(w, hit: hit, event: event), event: event)
                 return nil
             }
-            if ancestor(of: hit, named: "NSToolbarItemViewer") != nil {
-                // The Options and Hide menus open on a right-click too.
+            if let viewer = ancestor(of: hit, named: "NSToolbarItemViewer") {
+                // The Options and Hide menus open on a right-click too. Opened after this event
+                // is done, so the menu's tracking loop doesn't run inside the event monitor.
                 if let popup = ancestor(of: hit, where: { $0 is NSPopUpButton }) as? NSPopUpButton {
-                    popup.performClick(nil)
+                    DispatchQueue.main.async { popup.performClick(nil) }
                     return nil
                 }
-                // Other toolbar items keep their own right-click menus (the path's Show in
-                // Finder, the list button's Show/Hide List) or none.
-                return event
+                // SwiftUI's .contextMenu doesn't work in the toolbar (AppKit shows its own
+                // "Icon and Text / Icon Only" menu instead), so items mark their menus with
+                // `.toolbarContextMenu`. Items without one get no menu.
+                if let anchor = ContextMenuAnchor.find(in: viewer, at: event.locationInWindow),
+                   let menu = anchor.makeMenu?(), let view = w.contentView {
+                    DispatchQueue.main.async { NSMenu.popUpContextMenu(menu, with: event, for: view) }
+                }
+                return nil
             }
             // Window buttons keep their own behavior; blank space gets the tab options.
             if isControl(hit) { return event }
@@ -167,5 +173,46 @@ struct WindowHook: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if let w = window { MainActor.assumeIsolated { WindowTabs.windowWillShow(w) } }
         }
+    }
+}
+
+/// A right-click menu for a SwiftUI view in the toolbar, where `.contextMenu` doesn't work:
+/// `WindowTabs`' event monitor finds the anchor under the mouse and shows its menu.
+final class ContextMenuAnchor: NSView {
+    var makeMenu: (() -> NSMenu?)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// The smallest anchor under `point` (window coordinates) inside `container`.
+    static func find(in container: NSView, at point: NSPoint) -> ContextMenuAnchor? {
+        var best: ContextMenuAnchor?
+        func visit(_ v: NSView) {
+            if let a = v as? ContextMenuAnchor, !a.isHiddenOrHasHiddenAncestor,
+               a.bounds.contains(a.convert(point, from: nil)),
+               best == nil || a.bounds.width * a.bounds.height < best!.bounds.width * best!.bounds.height {
+                best = a
+            }
+            v.subviews.forEach(visit)
+        }
+        visit(container)
+        return best
+    }
+}
+
+private struct ContextMenuAnchorView: NSViewRepresentable {
+    let makeMenu: () -> NSMenu?
+    func makeNSView(context: Context) -> ContextMenuAnchor { ContextMenuAnchor() }
+    func updateNSView(_ v: ContextMenuAnchor, context: Context) { v.makeMenu = makeMenu }
+}
+
+extension View {
+    /// The right-click menu for a view in the toolbar (see `ContextMenuAnchor`).
+    func toolbarContextMenu(_ items: @escaping () -> [NSMenuItem]) -> some View {
+        background(ContextMenuAnchorView {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            items().forEach(menu.addItem)
+            return menu.items.isEmpty ? nil : menu
+        })
     }
 }

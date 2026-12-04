@@ -52,6 +52,12 @@ enum Fmt {
 
     static func size(_ bytes: Int64) -> String { byteFormatter.string(fromByteCount: bytes) }
     static func count(_ n: Int) -> String { numberFormatter.string(from: NSNumber(value: n)) ?? "\(n)" }
+    static func files(_ n: Int) -> String { count(n) + (n == 1 ? " file" : " files") }
+    /// What an item amounts to on the map: its size, or with Size By: Number of Files, its file
+    /// count. `used` leaves out a disk's free space (`FileNode.usedDisplaySize`).
+    @MainActor static func amount(_ node: FileNode, used: Bool = false) -> String {
+        Preferences.shared.sizeBy == .items ? files(node.displayCount) : size(used ? node.usedDisplaySize : node.displaySize)
+    }
     static func date(_ d: Date) -> String { dateFormatter.string(from: d) }
     static func shortDate(_ d: Date) -> String { shortDateFormatter.string(from: d) }
     static func abbreviate(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }

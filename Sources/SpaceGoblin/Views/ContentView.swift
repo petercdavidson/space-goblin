@@ -64,6 +64,11 @@ struct ContentView: View {
                 Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "chevron.backward") }
                     .help("Zoom out to the enclosing folder (Esc)")
                     .disabled(!model.canZoomOut)
+                    .toolbarContextMenu {
+                        guard model.canZoomOut else { return [] }
+                        return [ClosureMenuItem("Zoom Out") { model.zoomOut() },
+                                ClosureMenuItem("Go to Top") { if let r = model.root { model.navigate(to: r) } }]
+                    }
             }
             ToolbarItem(placement: .navigation) {
                 BreadcrumbBar(model: model)
@@ -77,8 +82,8 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { prefs.showList.toggle() } label: { Label("List", systemImage: "sidebar.right") }
                     .help(prefs.showList ? "Hide the list of items (⌥⌘L)" : "Show the items in this folder as a list (⌥⌘L)")
-                    .contextMenu {
-                        Button(prefs.showList ? "Hide List" : "Show List") { prefs.showList.toggle() }
+                    .toolbarContextMenu {
+                        [ClosureMenuItem(prefs.showList ? "Hide List" : "Show List") { prefs.showList.toggle() }]
                     }
             }
         }
@@ -170,16 +175,15 @@ private struct GeneralSettings: View {
                 Picker("Size boxes by", selection: $prefs.sizeBy) {
                     ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
                 }
-                Toggle("Count online-only files at full size", isOn: $prefs.fullSizeOnlineOnly)
+                Toggle("Show online-only files at full size", isOn: $prefs.fullSizeOnlineOnly)
                 Picker("Draw online-only items", selection: $prefs.onlineLook) {
                     ForEach(OnlineOnlyLook.allCases) { Text($0.title).tag($0) }
                 }
-                .disabled(!prefs.fullSizeOnlineOnly)
                 Picker("Color by", selection: $prefs.colorMode) {
                     ForEach(ColorMode.allCases) { Text($0.title).tag($0) }
                 }
             } footer: {
-Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take. Online-only files (in Dropbox, iCloud Drive and the like, not downloaded) take no space on this Mac; counting them at full size shows them (and folders holding nothing else) at the size they’d take if downloaded, hatched or with a dotted outline. A disk scan’s progress still goes by space on disk.")
+Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take. Online-only files (in Dropbox, iCloud Drive and the like, not downloaded) take no space on this Mac; showing them at full size draws them (and folders holding nothing else) at the size they’d take if downloaded. Online-only items on the map (with either setting) are drawn hatched or with a dotted outline. A disk scan’s progress still goes by space on disk.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("While Scanning") {

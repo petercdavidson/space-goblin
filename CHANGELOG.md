@@ -7,6 +7,26 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.18.0 (build 22) — 2026-12-04
+
+- **Number of Files shows counts everywhere.** With Size Boxes By: Number of Files, the list
+  (its column is **Files**, sorted by it), the list's header, the path in the toolbar, the
+  right-click menu's title and the selected item in the status bar show file counts instead of
+  sizes. The hover card shows both, with Files on top, and Files now has a percentage like Size
+  (also shown for the small-items box).
+- **"N smaller items" boxes are hatched (or dotted)** when everything in them is online-only.
+- **Show Online-Only Files at Full Size** is the new name for Count Online-Only Files at Full
+  Size, and **Draw online-only items** can be changed whether it's on or off.
+- **Right-click menus in the toolbar work.** Right-clicking the path offers Show in Finder and
+  Copy Path again, the list button Show/Hide List, and Zoom Out (when zoomed in) Zoom Out and Go
+  to Top, instead of AppKit's "Icon and Text / Icon Only" menu. The Options and Hide menus now
+  open a moment after the right-click rather than inside it, in case that's what left the
+  toolbar unresponsive.
+- **Hide free space from a right-click.** Right-clicking Free space or Unreadable & system in the
+  list, or those blocks (and Still scanning) on the map, offers to hide them in this scan.
+- **Combine Nested Folders in more right-click menus:** on every folder that would be combined
+  (the innermost one too), not just the outermost.
+
 ## 2.17.0 (build 21) — 2026-12-04
 
 - **Hide settings belong to each scan.** The Hide menu (the eye) now turns free space, unreadable

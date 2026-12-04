@@ -91,7 +91,7 @@ the app from Dropbox don't need the certificate.
   size on disk (matches `du`), counts hard links once, and skips other mounted volumes and APFS
   system-volume duplicates.
 - **Online-only files** (Dropbox, iCloud Drive and other cloud folders, not downloaded) take no
-  space on disk, so they count as 0 bytes. **Count Online-Only Files at Full Size** (Options, or
+  space on disk, so they count as 0 bytes. **Show Online-Only Files at Full Size** (Options, or
   Settings → General) shows them at their full size instead, striped. Scan progress still goes by
   space on disk. Scanning never downloads file contents; a cloud folder that hasn't been listed on
   this Mac yet gets its listing fetched, as it would in the Finder.
