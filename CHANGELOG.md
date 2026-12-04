@@ -7,6 +7,23 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.12.0 (build 16) — 2026-12-04
+
+- **Map appearance settings.** Settings → Map Appearance has sliders for **Corner rounding**
+  (down to square), **Space between boxes**, **Space inside folders** (around nested boxes),
+  **Space between files** and **Text size**, plus Reset Appearance.
+- **Show Text** (Settings, or the Options menu): turn it off to hide every name, size and label.
+  Folders lose their name strips too, which leaves room for more boxes.
+- **Show Folder Names** down to a chosen level (top level only, 2–5 levels deep, or all).
+  Folders deeper than that get no name strip, so their contents get the room.
+- **Combine Nested Folders** (Settings or the Options menu): a folder that holds nothing but
+  another folder (and so on) is drawn as one box named like `a/b/c`. Zooming into it goes
+  straight to the innermost folder.
+- **"Folders couldn't be read" opens a window** instead of a popover: a larger sheet
+  over the window, with a Done button.
+- **The list now starts below the toolbar** (and tab bar) instead of running up beside the
+  title bar. Drag its left edge to resize it; the width is remembered.
+
 ## 2.11.0 (build 15) — 2026-12-02
 
 - **Stop and resume scans.** Cancel Scan is now **Stop Scan**: it keeps everything read so far

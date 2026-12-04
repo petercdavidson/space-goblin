@@ -25,27 +25,40 @@ struct TreemapItem {
     var aggregateSize: Int64 = 0
     /// Index of the enclosing directory item, or -1.
     var parent = -1
-    /// Directory drawn with a header and its children inside.
+    /// Directory drawn with its children inside.
     var expanded = false
+    /// Directory drawn with a name strip at the top.
+    var hasHeader = false
+    /// Combined folders (`TreemapStyle.combineChains`): the innermost folder of the chain that
+    /// starts at `node`. Its children are what's drawn inside.
+    var chainEnd: FileNode?
 
     var size: Int64 { kind == .aggregate || kind == .unscanned ? aggregateSize : node.displaySize }
+
+    /// The name shown on the map: "a/b/c" for combined folders.
+    var label: String {
+        guard let end = chainEnd else { return node.name }
+        var names: [String] = []
+        var n: FileNode? = end
+        while let c = n, c !== node { names.append(c.name); n = c.parent }
+        names.append(node.name)
+        return names.reversed().joined(separator: "/")
+    }
 }
 
 enum TreemapLayout {
-    static let headerHeight: CGFloat = 17
-    static let padding: CGFloat = 3
-    static let gap: CGFloat = 1
     /// Items whose area would be smaller than this (in points²) are lumped into an aggregate cell.
     static let minArea: Double = 81
 
     /// `scanEstimate`: during a live disk scan, the bytes in use on the disk, so the top level
     /// is drawn at its final size from the start.
-    static func build(root: FileNode, bounds: CGRect, scanEstimate: Int64? = nil) -> [TreemapItem] {
+    static func build(root: FileNode, bounds: CGRect, scanEstimate: Int64? = nil,
+                      style: TreemapStyle = TreemapStyle()) -> [TreemapItem] {
         var items: [TreemapItem] = []
         items.reserveCapacity(2048)
         let inherited: FileCategory? = isApp(root) ? .application : nil
         layoutChildren(of: root, in: bounds.insetBy(dx: 2, dy: 2), depth: 0, colorIndex: nil,
-                       category: inherited, parent: -1, estimate: scanEstimate, into: &items)
+                       category: inherited, parent: -1, estimate: scanEstimate, style: style, into: &items)
         return items
     }
 
@@ -53,14 +66,31 @@ enum TreemapLayout {
         n.flags.contains(.package) && n.fileExtension == "app"
     }
 
+    /// The children drawn on the map: not hidden, not empty.
+    private static func visibleChildren(_ node: FileNode) -> [FileNode] {
+        node.children.filter { !$0.flags.contains(.excluded) && $0.displaySize > 0 }
+    }
+
+    /// For a folder that holds nothing but one other folder (and so on), the innermost folder of
+    /// that chain; nil when the folder holds anything else.
+    static func chainEnd(of node: FileNode) -> FileNode? {
+        var cur = node
+        while true {
+            let vis = visibleChildren(cur)
+            guard vis.count == 1, let only = vis.first, only.kind == .directory, !only.isPseudo else { break }
+            cur = only
+        }
+        return cur === node ? nil : cur
+    }
+
     private static func layoutChildren(of node: FileNode, in rect: CGRect, depth: Int, colorIndex: Int?,
                                        category: FileCategory?, parent: Int, estimate: Int64? = nil,
-                                       into items: inout [TreemapItem]) {
+                                       style: TreemapStyle, into items: inout [TreemapItem]) {
         guard rect.width >= 2, rect.height >= 2 else { return }
         var kids: [FileNode] = []
         var free: [FileNode] = []
         var total: Int64 = 0
-        for c in node.children where !c.flags.contains(.excluded) && c.displaySize > 0 {
+        for c in visibleChildren(node) {
             if c.isPseudo {
                 free.append(c)
             } else {
@@ -101,10 +131,16 @@ enum TreemapLayout {
         let freeStart = values.count
         values += free.map { Double($0.displaySize) }
 
+        let pad = style.nestedPadding
+        let headerH = style.headerHeight
+
         // Largest first, then still scanning and free space, which squarify leaves in the lower right.
         let rects = squarify(values, in: rect)
         for (i, raw) in rects.enumerated() {
-            let r = align(raw).insetBy(dx: gap, dy: gap)
+            let isFolder = i < shown.count && shown[i].kind == .directory
+            let isFileLike = (i < shown.count && !isFolder) || i == aggIndex
+            let g = isFileLike ? style.fileGap : style.boxGap
+            let r = align(raw).insetBy(dx: g, dy: g)
             guard r.width >= 1, r.height >= 1 else { continue }
             let ci = colorIndex ?? (i % Palette.bases.count)
 
@@ -142,18 +178,30 @@ enum TreemapLayout {
                 item.parent = parent
                 items.append(item)
             case .directory:
-                let cat: FileCategory? = category ?? (isApp(child) ? .application : nil)
+                let end = style.combineChains ? chainEnd(of: child) : nil
+                var cat: FileCategory? = category ?? (isApp(child) ? .application : nil)
+                if cat == nil, let end {
+                    var n: FileNode? = end
+                    while let c = n, c !== child { if isApp(c) { cat = .application; break }; n = c.parent }
+                }
                 let idx = items.count
-                let canExpand = r.width >= 22 && r.height >= headerHeight + 8
+                let header = style.showsFolderName(depth: depth)
+                let canExpand = header
+                    ? r.width >= 2 * pad + 16 && r.height >= headerH + 8
+                    : r.width >= 2 * pad + 8 && r.height >= 2 * pad + 8
                 var item = TreemapItem(kind: .directory, node: child, rect: r, depth: depth, colorIndex: ci, category: cat ?? .other)
                 item.parent = parent
                 item.expanded = canExpand
+                item.hasHeader = header
+                item.chainEnd = end
                 items.append(item)
                 if canExpand {
-                    let inner = CGRect(x: r.minX + padding, y: r.minY + headerHeight,
-                                       width: r.width - 2 * padding, height: r.height - headerHeight - padding)
-                    layoutChildren(of: child, in: inner, depth: depth + 1, colorIndex: ci,
-                                   category: cat, parent: idx, into: &items)
+                    let inner = header
+                        ? CGRect(x: r.minX + pad, y: r.minY + headerH,
+                                 width: r.width - 2 * pad, height: r.height - headerH - pad)
+                        : r.insetBy(dx: pad, dy: pad)
+                    layoutChildren(of: end ?? child, in: inner, depth: depth + 1, colorIndex: ci,
+                                   category: cat, parent: idx, style: style, into: &items)
                 }
             }
         }

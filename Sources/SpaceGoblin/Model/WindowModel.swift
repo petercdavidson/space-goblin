@@ -169,7 +169,13 @@ final class WindowModel {
     func zoom(into node: FileNode) {
         guard isInteractive, node.isDirectory, node !== focus,
               !isScanning || !node.flags.contains(.scanning) else { return }
-        focus = node
+        // With Combine Nested Folders, go straight to the innermost folder of a chain.
+        if Preferences.shared.combineChains, let end = TreemapLayout.chainEnd(of: node),
+           !isScanning || !end.flags.contains(.scanning) {
+            focus = end
+        } else {
+            focus = node
+        }
         selection = nil
         hover = nil
     }

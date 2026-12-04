@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -49,6 +50,40 @@ enum LiveUpdates: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the map is drawn: corner rounding, spacing, text. Passed to layout and rendering.
+struct TreemapStyle: Equatable {
+    static let defaultCornerRadius: Double = 4
+    static let defaultBoxGap: Double = 1
+    static let defaultNestedPadding: Double = 3
+    static let defaultFileGap: Double = 1
+    static let defaultTextScale: Double = 1
+
+    /// Folder corner radius in points; other shapes follow it.
+    var cornerRadius: CGFloat = defaultCornerRadius
+    /// Space around each folder box (so twice this between neighboring folders).
+    var boxGap: CGFloat = defaultBoxGap
+    /// Space between a folder's edge and the boxes inside it.
+    var nestedPadding: CGFloat = defaultNestedPadding
+    /// Space around each file (so twice this between neighboring files).
+    var fileGap: CGFloat = defaultFileGap
+    /// Text size, relative to the standard 11 pt.
+    var textScale: CGFloat = defaultTextScale
+    /// Off: no names, sizes or labels at all, and folders get no name strip, leaving more room.
+    var showText = true
+    /// Folders this many levels below the current view and deeper get no name strip. 0 = all levels.
+    var folderNameDepth = 0
+    /// A folder that holds nothing but one other folder (and so on) is drawn as one box, "a/b/c".
+    var combineChains = false
+
+    /// Height of a folder's name strip.
+    var headerHeight: CGFloat { (17 * textScale).rounded() }
+
+    /// Whether a folder at `depth` (0 = top level of the view) shows its name.
+    func showsFolderName(depth: Int) -> Bool {
+        showText && (folderNameDepth == 0 || depth < folderNameDepth)
+    }
+}
+
 /// App-wide settings, persisted in UserDefaults and shared by all windows.
 @Observable @MainActor
 final class Preferences {
@@ -71,11 +106,30 @@ final class Preferences {
     var hideUnscanned: Bool { didSet { defaults.set(hideUnscanned, forKey: "hideUnscanned") } }
     var ignoredPaths: [String] { didSet { defaults.set(ignoredPaths, forKey: "ignoredPaths") } }
 
+    // Map appearance (see `TreemapStyle`).
+    var cornerRadius: Double { didSet { defaults.set(cornerRadius, forKey: "cornerRadius") } }
+    var boxGap: Double { didSet { defaults.set(boxGap, forKey: "boxGap") } }
+    var nestedPadding: Double { didSet { defaults.set(nestedPadding, forKey: "nestedPadding") } }
+    var fileGap: Double { didSet { defaults.set(fileGap, forKey: "fileGap") } }
+    var textScale: Double { didSet { defaults.set(textScale, forKey: "textScale") } }
+    var showText: Bool { didSet { defaults.set(showText, forKey: "showText") } }
+    var folderNameDepth: Int { didSet { defaults.set(folderNameDepth, forKey: "folderNameDepth") } }
+    var combineChains: Bool { didSet { defaults.set(combineChains, forKey: "combineChains") } }
+    /// Width of the list beside the map.
+    var listWidth: Double { didSet { defaults.set(listWidth, forKey: "listWidth") } }
+
     private init() {
         let d = UserDefaults.standard
         d.register(defaults: [
             "showHoverInfo": true,
             "animateZoom": true,
+            "cornerRadius": TreemapStyle.defaultCornerRadius,
+            "boxGap": TreemapStyle.defaultBoxGap,
+            "nestedPadding": TreemapStyle.defaultNestedPadding,
+            "fileGap": TreemapStyle.defaultFileGap,
+            "textScale": TreemapStyle.defaultTextScale,
+            "showText": true,
+            "listWidth": 300.0,
         ])
         colorMode = ColorMode(rawValue: d.string(forKey: "colorMode") ?? "") ?? .folder
         scanDisplay = ScanDisplay(rawValue: d.string(forKey: "scanDisplay") ?? "") ?? .liveMap
@@ -89,6 +143,33 @@ final class Preferences {
         hideUnaccounted = d.bool(forKey: "hideUnaccounted")
         hideUnscanned = d.bool(forKey: "hideUnscanned")
         ignoredPaths = d.stringArray(forKey: "ignoredPaths") ?? []
+        cornerRadius = d.double(forKey: "cornerRadius")
+        boxGap = d.double(forKey: "boxGap")
+        nestedPadding = d.double(forKey: "nestedPadding")
+        fileGap = d.double(forKey: "fileGap")
+        textScale = d.double(forKey: "textScale")
+        showText = d.bool(forKey: "showText")
+        folderNameDepth = d.integer(forKey: "folderNameDepth")
+        combineChains = d.bool(forKey: "combineChains")
+        listWidth = d.double(forKey: "listWidth")
+    }
+
+    var style: TreemapStyle {
+        TreemapStyle(cornerRadius: cornerRadius, boxGap: boxGap, nestedPadding: nestedPadding, fileGap: fileGap,
+                     textScale: textScale, showText: showText, folderNameDepth: folderNameDepth,
+                     combineChains: combineChains)
+    }
+
+    /// Puts rounding, spacing and text back the way they come.
+    func resetAppearance() {
+        cornerRadius = TreemapStyle.defaultCornerRadius
+        boxGap = TreemapStyle.defaultBoxGap
+        nestedPadding = TreemapStyle.defaultNestedPadding
+        fileGap = TreemapStyle.defaultFileGap
+        textScale = TreemapStyle.defaultTextScale
+        showText = true
+        folderNameDepth = 0
+        combineChains = false
     }
 
     var filter: FilterOptions {

@@ -22,6 +22,7 @@ final class TreemapNSView: NSView {
     private(set) var selection: FileNode?
     private var version = -1
     private var colorMode: ColorMode = .folder
+    private var style = TreemapStyle()
     private var animate = true
 
     private var items: [TreemapItem] = []
@@ -73,8 +74,11 @@ final class TreemapNSView: NSView {
     // MARK: - Updates from SwiftUI
 
     func update(root newRoot: FileNode?, version newVersion: Int, selection newSelection: FileNode?,
-                colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool, scanEstimate: Int64?) {
+                colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool, scanEstimate: Int64?,
+                style newStyle: TreemapStyle = TreemapStyle()) {
         animate = newAnimate
+        let styleChanged = newStyle != style
+        style = newStyle
         let estimateChanged = scanEstimate != self.scanEstimate
         self.scanEstimate = scanEstimate
         let wasScanning = isScanning
@@ -91,7 +95,7 @@ final class TreemapNSView: NSView {
                 startTransition(from: oldRoot, to: newRoot, oldItems: oldItems, oldImage: oldImage, newImage: newImage)
             }
             DispatchQueue.main.async { [weak self] in self?.refreshHover() }
-        } else if newVersion != version || newMode != colorMode || estimateChanged {
+        } else if newVersion != version || newMode != colorMode || estimateChanged || styleChanged {
             version = newVersion
             colorMode = newMode
             rebuild()  // live-scan refreshes cut straight to the new layout
@@ -116,10 +120,10 @@ final class TreemapNSView: NSView {
             needsDisplay = true
             return
         }
-        items = TreemapLayout.build(root: root, bounds: bounds, scanEstimate: scanEstimate)
+        items = TreemapLayout.build(root: root, bounds: bounds, scanEstimate: scanEstimate, style: style)
         let t0 = CFAbsoluteTimeGetCurrent()
         image = TreemapRenderer.render(items: items, size: bounds.size, scale: scale, mode: colorMode,
-                                       settled: root.flags.contains(.scanning) ? items.map(isSettled) : nil)
+                                       settled: root.flags.contains(.scanning) ? items.map(isSettled) : nil, style: style)
         lastRebuildTime = CFAbsoluteTimeGetCurrent() - t0
         var colors: [ObjectIdentifier: Int] = [:]
         var others: Int?
@@ -206,27 +210,31 @@ final class TreemapNSView: NSView {
         // everything in it has been read.
         if let i = selectionIndex, i < items.count {
             let r = items[i].rect.insetBy(dx: -1, dy: -1)
-            let path = CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)
-            ctx.addPath(path)
+            let rad = style.cornerRadius == 0 ? 0 : style.cornerRadius + 1
+            ctx.addPath(roundedPath(r, rad))
             ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
             ctx.setLineWidth(3)
             ctx.strokePath()
-            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 2, dy: 2), cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.addPath(roundedPath(r.insetBy(dx: 2, dy: 2), max(0, rad - 2)))
             ctx.setStrokeColor(RGB.white.cg(0.8))
             ctx.setLineWidth(1)
             ctx.strokePath()
         }
         if let i = hoverIndex, i < items.count {
             let r = items[i].rect
-            let path = CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil)
-            ctx.addPath(path)
+            ctx.addPath(roundedPath(r, style.cornerRadius))
             ctx.setFillColor(RGB.white.cg(0.12))
             ctx.fillPath()
-            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.75, dy: 0.75), style.cornerRadius))
             ctx.setStrokeColor(RGB.white.cg(0.9))
             ctx.setLineWidth(1.5)
             ctx.strokePath()
         }
+    }
+
+    private func roundedPath(_ r: CGRect, _ radius: CGFloat) -> CGPath {
+        let rad = max(0, min(radius, r.width / 2, r.height / 2))
+        return rad == 0 ? CGPath(rect: r, transform: nil) : CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)
     }
 
     private func drawImage(_ img: CGImage, in rect: CGRect, ctx: CGContext, alpha: CGFloat = 1) {
@@ -371,7 +379,7 @@ final class TreemapNSView: NSView {
         if event.clickCount == 2, let idx {
             let item = items[idx]
             switch item.kind {
-            case .directory: onZoomIn?(item.node)
+            case .directory: onZoomIn?(item.chainEnd ?? item.node)
             case .aggregate: if item.node !== root { onZoomIn?(item.node) }
             case .file:
                 onSelect?(item.node)

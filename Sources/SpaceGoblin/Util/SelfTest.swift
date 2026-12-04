@@ -266,6 +266,38 @@ enum SelfTest {
                   && without.first?.rect.width ?? 0 > box.width - 10, "hiding still-scanning space gives the map the full area")
             let items = TreemapLayout.build(root: root, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
             check(!items.isEmpty, "layout produces \(items.count) items")
+            // Combine Nested Folders: top/a/b (nothing but folders) is one box, "a/b", with b's files inside.
+            do {
+                let top = FileNode(name: "top", kind: .directory)
+                let a = FileNode(name: "a", kind: .directory), b = FileNode(name: "b", kind: .directory)
+                let other = FileNode(name: "other.bin", kind: .file, size: 400)
+                a.parent = top; other.parent = top; top.children = [a, other]
+                b.parent = a; a.children = [b]
+                var files: [FileNode] = []
+                for i in 0..<3 {
+                    let f = FileNode(name: "f\(i)", kind: .file, size: 200)
+                    f.parent = b; files.append(f)
+                }
+                b.children = files
+                top.applyFilters(FilterOptions())
+                var style = TreemapStyle()
+                style.combineChains = true
+                let combined = TreemapLayout.build(root: top, bounds: box, style: style)
+                let dirs = combined.filter { $0.kind == .directory }
+                check(dirs.count == 1 && dirs[0].label == "a/b" && dirs[0].chainEnd === b
+                      && combined.filter { $0.kind == .file && $0.node.parent === b }.count == 3,
+                      "combine nested folders draws a/b as one box")
+                let separate = TreemapLayout.build(root: top, bounds: box)
+                check(separate.filter { $0.kind == .directory }.count == 2, "folders stay separate when combining is off")
+                style = TreemapStyle()
+                style.folderNameDepth = 1
+                let shallow = TreemapLayout.build(root: top, bounds: box, style: style)
+                check(shallow.first { $0.node === a }?.hasHeader == true && shallow.first { $0.node === b }?.hasHeader == false,
+                      "folder names only down to the chosen level")
+                style.showText = false
+                check(!TreemapLayout.build(root: top, bounds: box, style: style).contains { $0.hasHeader },
+                      "hiding text removes all folder name strips")
+            }
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
             exit(failures == 0 ? 0 : 1)
         }

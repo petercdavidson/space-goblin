@@ -44,9 +44,26 @@ struct TreemapScreen: View {
 
     private var map: some View {
         VStack(spacing: 0) {
+            // The list sits beside the map, below the toolbar (and tab bar), rather than as a
+            // full-height inspector running up beside the title bar.
+            HStack(spacing: 0) {
+                mapColumn
+                if prefs.showList {
+                    ListResizeHandle(width: Bindable(prefs).listWidth)
+                    ItemList(model: model)
+                        .frame(width: prefs.listWidth)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                }
+            }
+            StatusBar(model: model)
+        }
+    }
+
+    private var mapColumn: some View {
+        VStack(spacing: 0) {
             TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
                                  selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom,
-                                 scanning: model.isScanning, scanEstimate: model.scanEstimate)
+                                 scanning: model.isScanning, scanEstimate: model.scanEstimate, style: prefs.style)
                 .overlay { HoverOverlay(model: model) }
                 .overlay {
                     // Until the first bytes arrive.
@@ -59,12 +76,38 @@ struct TreemapScreen: View {
             } else if let s = model.session, s.isStopped {
                 StoppedScanBar(model: model, session: s)
             }
-            StatusBar(model: model)
         }
-        .inspector(isPresented: Binding(get: { prefs.showList }, set: { prefs.showList = $0 })) {
-            ItemList(model: model)
-                .inspectorColumnWidth(min: 220, ideal: 300, max: 520)
-        }
+    }
+}
+
+/// The divider between the map and the list; drag it to resize the list.
+struct ListResizeHandle: View {
+    @Binding var width: Double
+    @State private var startWidth: Double?
+    static let range: ClosedRange<Double> = 220...560
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: 1)
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { v in
+                                let start = startWidth ?? width
+                                startWidth = start
+                                width = min(Self.range.upperBound, max(Self.range.lowerBound, start - v.translation.width)).rounded()
+                            }
+                            .onEnded { _ in startWidth = nil }
+                    )
+            }
+            .zIndex(1)
     }
 }
 
@@ -77,6 +120,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     let animate: Bool
     let scanning: Bool
     let scanEstimate: Int64?
+    let style: TreemapStyle
 
     func makeNSView(context: Context) -> TreemapNSView {
         let v = TreemapNSView(frame: .zero)
@@ -94,7 +138,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ v: TreemapNSView, context: Context) {
-        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate, scanning: scanning, scanEstimate: scanEstimate)
+        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate, scanning: scanning, scanEstimate: scanEstimate, style: style)
     }
 }
 
@@ -200,6 +244,14 @@ struct OptionsMenu: View {
             Toggle("Show List", isOn: $prefs.showList)
             Toggle("Show Info on Hover", isOn: $prefs.showHoverInfo)
             Toggle("Animate Zooming", isOn: $prefs.animateZoom)
+            Divider()
+            Toggle("Show Text", isOn: $prefs.showText)
+            Picker("Show Folder Names", selection: $prefs.folderNameDepth) {
+                ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
+            }
+            .disabled(!prefs.showText)
+            Toggle("Combine Nested Folders", isOn: $prefs.combineChains)
+            SettingsLink { Text("Rounding, Spacing & Text Size…") }
             Divider()
             Button("Zoom Out") { model.zoomOut() }.disabled(!model.canZoomOut)
             Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
@@ -400,7 +452,7 @@ struct HoverCard: View {
         case .freeSpace: "Free Space"
         case .unscanned: stopped ? "Not read yet" : "Still scanning"
         case .unaccounted: "Unreadable & System"
-        default: item.node.displayName
+        default: item.chainEnd != nil ? item.label : item.node.displayName
         }
     }
 
@@ -431,7 +483,7 @@ struct HoverCard: View {
 
 // MARK: - Unreadable folders
 
-/// The orange "N folders couldn't be read" warning, with a popover listing them by cause.
+/// The orange "N folders couldn't be read" warning. Clicking it opens a window (a sheet) listing them by cause.
 struct UnreadableButton: View {
     let result: ScanResult
     @State private var showing = false
@@ -443,12 +495,13 @@ struct UnreadableButton: View {
         .buttonStyle(.plain)
         .foregroundStyle(.orange)
         .help("Show which folders couldn’t be read, and why")
-        .popover(isPresented: $showing, arrowEdge: .top) { UnreadableList(result: result) }
+        .sheet(isPresented: $showing) { UnreadableList(result: result, onDone: { showing = false }) }
     }
 }
 
 struct UnreadableList: View {
     let result: ScanResult
+    var onDone: () -> Void = {}
 
     private var groups: [(UnreadableFolder.Reason, [String])] {
         let byReason = Dictionary(grouping: result.unreadable, by: \.reason)
@@ -460,7 +513,9 @@ struct UnreadableList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(Fmt.count(result.unreadableCount)) folders couldn’t be read").font(.headline)
+            Label("\(Fmt.count(result.unreadableCount)) folders couldn’t be read", systemImage: "exclamationmark.triangle.fill")
+                .font(.title3.weight(.semibold))
+                .symbolRenderingMode(.multicolor)
             Text("Their contents aren’t counted, so totals can come out lower than the space actually in use.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -486,6 +541,7 @@ struct UnreadableList: View {
                             Text("\(title(reason)) (\(Fmt.count(paths.count)))").font(.subheadline.weight(.semibold))
                             Text(explanation(reason))
                                 .font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(2...5)
                                 .fixedSize(horizontal: false, vertical: true)
                             if reason == .privacy {
                                 Button("Open Full Disk Access Settings…") { Permissions.openFullDiskAccessSettings() }
@@ -498,14 +554,19 @@ struct UnreadableList: View {
                     }
                 }
             }
-            .listStyle(.inset)
-            .frame(minHeight: 220, maxHeight: 420)
-            if result.unreadable.count < result.unreadableCount {
-                Text("Showing the first \(Fmt.count(result.unreadable.count)).").font(.caption).foregroundStyle(.tertiary)
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+            .frame(maxHeight: .infinity)
+            HStack {
+                if result.unreadable.count < result.unreadableCount {
+                    Text("Showing the first \(Fmt.count(result.unreadable.count)).").font(.caption).foregroundStyle(.tertiary)
+                }
+                Spacer()
+                Button("Done", action: onDone)
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
-        .frame(width: 520)
+        .padding(20)
+        .frame(width: 720, height: 580)
     }
 
     private func title(_ r: UnreadableFolder.Reason) -> String {

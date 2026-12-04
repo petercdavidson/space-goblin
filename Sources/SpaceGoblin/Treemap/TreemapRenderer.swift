@@ -4,10 +4,6 @@ import AppKit
 /// hover / selection highlights on top, so hovering never re-renders the map.
 @MainActor
 enum TreemapRenderer {
-    private static let headerFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-    private static let nameFont = NSFont.systemFont(ofSize: 11, weight: .medium)
-    private static let sizeFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-
     private static func paragraph(_ align: NSTextAlignment) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.alignment = align
@@ -26,7 +22,10 @@ enum TreemapRenderer {
         let size: [NSAttributedString.Key: Any]
     }
 
-    private static func styles(dark: Bool) -> TextStyles {
+    private static func styles(dark: Bool, scale: CGFloat) -> TextStyles {
+        let headerFont = NSFont.systemFont(ofSize: 11 * scale, weight: .semibold)
+        let nameFont = NSFont.systemFont(ofSize: 11 * scale, weight: .medium)
+        let sizeFont = NSFont.monospacedDigitSystemFont(ofSize: 10 * scale, weight: .regular)
         let primary = dark ? NSColor(white: 0.08, alpha: 0.88) : NSColor(white: 1, alpha: 0.96)
         let secondary = dark ? NSColor(white: 0.08, alpha: 0.55) : NSColor(white: 1, alpha: 0.72)
         return TextStyles(
@@ -37,13 +36,39 @@ enum TreemapRenderer {
         )
     }
 
-    private static let darkText = styles(dark: true)
-    private static let lightText = styles(dark: false)
+    /// The style of the map being drawn (set by `render`).
+    private static var style = TreemapStyle()
+    private static var textCache: [CGFloat: (dark: TextStyles, light: TextStyles)] = [:]
+    private static var darkText = styles(dark: true, scale: 1)
+    private static var lightText = styles(dark: false, scale: 1)
+    /// Line height and size thresholds grow with the text.
+    private static var k: CGFloat { style.textScale }
+    private static var lineH: CGFloat { (14 * k).rounded() }
+
+    private static func use(_ s: TreemapStyle) {
+        style = s
+        if textCache[s.textScale] == nil {
+            textCache[s.textScale] = (styles(dark: true, scale: s.textScale), styles(dark: false, scale: s.textScale))
+        }
+        darkText = textCache[s.textScale]!.dark
+        lightText = textCache[s.textScale]!.light
+    }
+
+    /// Corner radius for folders at the top level (one point rounder), deeper folders, and the
+    /// smaller shapes, all following the Corner Rounding setting.
+    private static func folderRadius(_ depth: Int) -> CGFloat {
+        style.cornerRadius == 0 ? 0 : style.cornerRadius + (depth == 0 ? 1 : 0)
+    }
+    private static var blockRadius: CGFloat { style.cornerRadius == 0 ? 0 : style.cornerRadius + 1 }
+    private static var smallRadius: CGFloat { max(0, style.cornerRadius - 1) }
+    private static var fileRadius: CGFloat { style.cornerRadius / 2 }
 
     /// `settled`: per item, whether everything in it has been read. Items that aren't (during a
     /// scan, or after one was stopped) are drawn muted: desaturated and a little darker, so they
     /// read as provisional, and each turns full color as soon as it's done.
-    static func render(items: [TreemapItem], size: CGSize, scale: CGFloat, mode: ColorMode, settled: [Bool]? = nil) -> CGImage? {
+    static func render(items: [TreemapItem], size: CGSize, scale: CGFloat, mode: ColorMode, settled: [Bool]? = nil,
+                       style: TreemapStyle = TreemapStyle()) -> CGImage? {
+        use(style)
         let pw = Int((size.width * scale).rounded()), ph = Int((size.height * scale).rounded())
         guard pw > 0, ph > 0,
               let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
@@ -67,7 +92,8 @@ enum TreemapRenderer {
     }
 
     private static func roundedPath(_ r: CGRect, radius: CGFloat) -> CGPath {
-        let rad = min(radius, r.width / 2, r.height / 2)
+        let rad = max(0, min(radius, r.width / 2, r.height / 2))
+        if rad == 0 { return CGPath(rect: r, transform: nil) }
         return CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)
     }
 
@@ -76,29 +102,31 @@ enum TreemapRenderer {
         switch item.kind {
         case .directory:
             let fill = Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth, mode: mode).muted(muted)
-            let path = roundedPath(r, radius: item.depth == 0 ? 5 : 4)
+            let rad = folderRadius(item.depth)
+            let path = roundedPath(r, radius: rad)
             ctx.addPath(path)
             ctx.setFillColor(fill.cg())
             ctx.fillPath()
             if r.width > 3 && r.height > 3 {
-                ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: item.depth == 0 ? 4.5 : 3.5))
+                ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: rad - 0.5))
                 ctx.setStrokeColor(fill.mix(.black, 0.28).cg())
                 ctx.setLineWidth(1)
                 ctx.strokePath()
             }
             if item.expanded {
                 // Subtle inset area behind children.
-                let inner = CGRect(x: r.minX + TreemapLayout.padding - 1, y: r.minY + TreemapLayout.headerHeight - 1,
-                                   width: r.width - 2 * TreemapLayout.padding + 2,
-                                   height: r.height - TreemapLayout.headerHeight - TreemapLayout.padding + 2)
-                if inner.width > 2 && inner.height > 2 {
-                    ctx.addPath(roundedPath(inner, radius: 3))
+                let pad = style.nestedPadding
+                let top = item.hasHeader ? style.headerHeight : pad
+                let inner = CGRect(x: r.minX + pad - 1, y: r.minY + top - 1,
+                                   width: r.width - 2 * pad + 2, height: r.height - top - pad + 2)
+                if pad >= 1 && inner.width > 2 && inner.height > 2 {
+                    ctx.addPath(roundedPath(inner, radius: smallRadius))
                     ctx.setFillColor(fill.mix(.black, 0.12).cg())
                     ctx.fillPath()
                 }
             }
-            if r.width >= 26 && r.height >= 13 {
-                drawHeader(name: item.node.name, size: item.node.displaySize, in: r, fill: fill)
+            if item.hasHeader && r.width >= 26 * k && r.height >= 13 * k {
+                drawHeader(name: item.label, size: item.node.displaySize, in: r, fill: fill)
             }
 
         case .file:
@@ -106,15 +134,16 @@ enum TreemapRenderer {
             if r.width >= 14 && r.height >= 14 {
                 let f = min(30, r.width * 0.3, r.height * 0.3, max(9, min(r.width, r.height) * 0.12)).rounded()
                 let doc = CGMutablePath()
-                doc.move(to: CGPoint(x: r.minX + 2, y: r.minY))
+                let c = min(fileRadius, r.width / 4, r.height / 4)
+                doc.move(to: CGPoint(x: r.minX + c, y: r.minY))
                 doc.addLine(to: CGPoint(x: r.maxX - f, y: r.minY))
                 doc.addLine(to: CGPoint(x: r.maxX, y: r.minY + f))
-                doc.addLine(to: CGPoint(x: r.maxX, y: r.maxY - 2))
-                doc.addQuadCurve(to: CGPoint(x: r.maxX - 2, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
-                doc.addLine(to: CGPoint(x: r.minX + 2, y: r.maxY))
-                doc.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - 2), control: CGPoint(x: r.minX, y: r.maxY))
-                doc.addLine(to: CGPoint(x: r.minX, y: r.minY + 2))
-                doc.addQuadCurve(to: CGPoint(x: r.minX + 2, y: r.minY), control: CGPoint(x: r.minX, y: r.minY))
+                doc.addLine(to: CGPoint(x: r.maxX, y: r.maxY - c))
+                doc.addQuadCurve(to: CGPoint(x: r.maxX - c, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
+                doc.addLine(to: CGPoint(x: r.minX + c, y: r.maxY))
+                doc.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - c), control: CGPoint(x: r.minX, y: r.maxY))
+                doc.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
+                doc.addQuadCurve(to: CGPoint(x: r.minX + c, y: r.minY), control: CGPoint(x: r.minX, y: r.minY))
                 doc.closeSubpath()
                 ctx.addPath(doc)
                 ctx.setFillColor(fill.cg())
@@ -137,10 +166,9 @@ enum TreemapRenderer {
                 ctx.setFillColor(fill.cg())
                 ctx.fill(r)
             }
-            if r.width >= 30 && r.height >= 15 {
+            if style.showText && r.width >= 30 * k && r.height >= 15 * k {
                 let t = fill.prefersDarkText ? darkText : lightText
-                let showSize = r.height >= 34 && r.width >= 40
-                let lineH: CGFloat = 14
+                let showSize = r.height >= 34 * k && r.width >= 40 * k
                 let y = r.midY - (showSize ? lineH : lineH / 2)
                 (item.node.name as NSString).draw(in: CGRect(x: r.minX + 4, y: y, width: r.width - 8, height: lineH), withAttributes: t.name)
                 if showSize {
@@ -152,7 +180,7 @@ enum TreemapRenderer {
             let base: RGB = (mode == .folder
                 ? Palette.directoryFill(colorIndex: item.colorIndex, depth: item.depth + 1, mode: mode)
                 : Palette.folderGray.mix(.white, 0.25)).muted(muted)
-            let path = roundedPath(r, radius: 3)
+            let path = roundedPath(r, radius: smallRadius)
             ctx.addPath(path)
             ctx.setFillColor(base.cg())
             ctx.fillPath()
@@ -172,18 +200,19 @@ enum TreemapRenderer {
             ctx.setLineWidth(0.5)
             ctx.strokePath()
             ctx.restoreGState()
-            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: 2.5))
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: smallRadius - 0.5))
             ctx.setStrokeColor(base.mix(.black, 0.3).cg())
             ctx.setLineWidth(1)
             ctx.strokePath()
-            if r.width >= 56 && r.height >= 30 {
+            if !style.showText {
+            } else if r.width >= 56 * k && r.height >= 30 * k {
                 drawPill(lines: ["\(Fmt.count(item.aggregateCount)) items", Fmt.size(item.aggregateSize)], in: r, ctx: ctx)
-            } else if r.width >= 56 && r.height >= 16 {
+            } else if r.width >= 56 * k && r.height >= 16 * k {
                 drawPill(lines: ["\(Fmt.count(item.aggregateCount)) items"], in: r, ctx: ctx)
             }
 
         case .freeSpace:
-            let path = roundedPath(r, radius: 5)
+            let path = roundedPath(r, radius: blockRadius)
             ctx.addPath(path)
             ctx.setFillColor(Palette.freeSpace.cg())
             ctx.fillPath()
@@ -202,22 +231,22 @@ enum TreemapRenderer {
             ctx.setLineWidth(3)
             ctx.strokePath()
             ctx.restoreGState()
-            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: 4.5))
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: blockRadius - 0.5))
             ctx.setStrokeColor(RGB.white.cg(0.14))
             ctx.setLineWidth(1)
             ctx.setLineDash(phase: 0, lengths: [4, 3])
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-            if r.width >= 60 && r.height >= 34 {
+            if style.showText && r.width >= 60 * k && r.height >= 34 * k {
                 let t = lightText
-                let y = r.midY - 14
-                ("Free Space" as NSString).draw(in: CGRect(x: r.minX + 4, y: y, width: r.width - 8, height: 14), withAttributes: t.name)
-                (Fmt.size(item.node.displaySize) as NSString).draw(in: CGRect(x: r.minX + 4, y: y + 14, width: r.width - 8, height: 14), withAttributes: t.size)
+                let y = r.midY - lineH
+                ("Free Space" as NSString).draw(in: CGRect(x: r.minX + 4, y: y, width: r.width - 8, height: lineH), withAttributes: t.name)
+                (Fmt.size(item.node.displaySize) as NSString).draw(in: CGRect(x: r.minX + 4, y: y + lineH, width: r.width - 8, height: lineH), withAttributes: t.size)
             }
 
         case .unaccounted:
             // Space in use that the scan couldn't see: dark, cross-hatched.
-            let path = roundedPath(r, radius: 5)
+            let path = roundedPath(r, radius: blockRadius)
             ctx.addPath(path)
             ctx.setFillColor(Palette.unaccounted.cg())
             ctx.fillPath()
@@ -236,18 +265,19 @@ enum TreemapRenderer {
             ctx.setLineWidth(1)
             ctx.strokePath()
             ctx.restoreGState()
-            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: 4.5))
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: blockRadius - 0.5))
             ctx.setStrokeColor(RGB.white.cg(0.14))
             ctx.setLineWidth(1)
             ctx.strokePath()
-            if r.width >= 90 && r.height >= 34 {
+            if !style.showText {
+            } else if r.width >= 90 * k && r.height >= 34 * k {
                 drawPill(lines: ["Unreadable & system", Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
-            } else if r.width >= 60 && r.height >= 18 {
+            } else if r.width >= 60 * k && r.height >= 18 * k {
                 drawPill(lines: [Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
             }
 
         case .unscanned:
-            let path = roundedPath(r, radius: 5)
+            let path = roundedPath(r, radius: blockRadius)
             ctx.addPath(path)
             ctx.setFillColor(Palette.unscanned.cg())
             ctx.fillPath()
@@ -266,13 +296,13 @@ enum TreemapRenderer {
                 y += 12
             }
             ctx.restoreGState()
-            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: 4.5))
+            ctx.addPath(roundedPath(r.insetBy(dx: 0.5, dy: 0.5), radius: blockRadius - 0.5))
             ctx.setStrokeColor(RGB.white.cg(0.1))
             ctx.setLineWidth(1)
             ctx.setLineDash(phase: 0, lengths: [2, 4])
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-            if r.width >= 80 && r.height >= 34 {
+            if style.showText && r.width >= 80 * k && r.height >= 34 * k {
                 drawPill(lines: ["Still scanning", "≈ " + Fmt.size(item.size)], in: r, ctx: ctx)
             }
         }
@@ -280,9 +310,9 @@ enum TreemapRenderer {
 
     private static func drawHeader(name: String, size: Int64, in r: CGRect, fill: RGB) {
         let t = fill.prefersDarkText ? darkText : lightText
-        let textRect = CGRect(x: r.minX + 6, y: r.minY + 2, width: r.width - 12, height: 14)
+        let textRect = CGRect(x: r.minX + 6, y: r.minY + 2 * k, width: r.width - 12, height: lineH)
         var nameRect = textRect
-        if r.width > 110 {
+        if r.width > 110 * k {
             let sizeStr = Fmt.size(size) as NSString
             let sw = sizeStr.size(withAttributes: t.headerSize).width
             let nw = (name as NSString).size(withAttributes: t.header).width
@@ -300,13 +330,13 @@ enum TreemapRenderer {
             (s as NSString).size(withAttributes: i == 0 ? t.name : t.size).width
         }
         let w = min(r.width - 8, (widths.max() ?? 0) + 16)
-        let h = CGFloat(lines.count) * 14 + 6
+        let h = CGFloat(lines.count) * lineH + 6
         let pill = CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
-        ctx.addPath(roundedPath(pill, radius: 7))
+        ctx.addPath(roundedPath(pill, radius: min(7, h / 2)))
         ctx.setFillColor(RGB.black.cg(0.45))
         ctx.fillPath()
         for (i, s) in lines.enumerated() {
-            (s as NSString).draw(in: CGRect(x: pill.minX + 4, y: pill.minY + 3 + CGFloat(i) * 14, width: pill.width - 8, height: 14),
+            (s as NSString).draw(in: CGRect(x: pill.minX + 4, y: pill.minY + 3 + CGFloat(i) * lineH, width: pill.width - 8, height: lineH),
                                  withAttributes: i == 0 ? t.name : t.size)
         }
     }

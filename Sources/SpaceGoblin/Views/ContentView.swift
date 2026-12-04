@@ -143,6 +143,32 @@ struct SettingsView: View {
                 Toggle("Show info when hovering", isOn: $prefs.showHoverInfo)
                 Toggle("Animate zooming", isOn: $prefs.animateZoom)
             }
+            Section {
+                Toggle("Show text", isOn: $prefs.showText)
+                Picker("Show folder names", selection: $prefs.folderNameDepth) {
+                    ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
+                }
+                .disabled(!prefs.showText)
+                Toggle("Combine nested folders (a/b/c)", isOn: $prefs.combineChains)
+                AppearanceSlider(title: "Text size", value: $prefs.textScale, range: 0.7...1.6, step: 0.1,
+                                 format: { "\(Int(($0 * 100).rounded()))%" })
+                    .disabled(!prefs.showText)
+                AppearanceSlider(title: "Corner rounding", value: $prefs.cornerRadius, range: 0...12, step: 1,
+                                 format: { $0 == 0 ? "Square" : "\(Int($0)) pt" })
+                AppearanceSlider(title: "Space between boxes", value: $prefs.boxGap, range: 0...6, step: 0.5,
+                                 format: pointsLabel)
+                AppearanceSlider(title: "Space inside folders", value: $prefs.nestedPadding, range: 0...12, step: 1,
+                                 format: pointsLabel)
+                AppearanceSlider(title: "Space between files", value: $prefs.fileGap, range: 0...4, step: 0.5,
+                                 format: pointsLabel)
+                Button("Reset Appearance") { prefs.resetAppearance() }
+                    .disabled(prefs.style == TreemapStyle())
+            } header: {
+                Text("Map Appearance")
+            } footer: {
+                Text("Hiding text, or folder names below a level, also removes their name strips, which leaves room for more boxes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Hide") {
                 Toggle("Free space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
@@ -165,7 +191,41 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 540)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Choices for Show Folder Names: 0 means every level.
+enum FolderNameDepth {
+    static let choices = [0, 1, 2, 3, 4, 5]
+    static func title(_ n: Int) -> String {
+        switch n {
+        case 0: "At all levels"
+        case 1: "Top level only"
+        default: "\(n) levels deep"
+        }
+    }
+}
+
+private func pointsLabel(_ v: Double) -> String {
+    v == 0 ? "None" : (v == v.rounded() ? "\(Int(v)) pt" : String(format: "%.1f pt", v))
+}
+
+/// A labeled slider with its current value, for the map appearance settings.
+struct AppearanceSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let format: (Double) -> String
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Slider(value: $value, in: range, step: step).frame(width: 160)
+                Text(format(value)).monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
+            }
+        }
     }
 }
