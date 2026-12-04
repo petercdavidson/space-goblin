@@ -92,7 +92,7 @@ struct ItemList: View {
     /// The same color as the item's block on the map (gray for items too small to draw).
     private func dotColor(_ node: FileNode) -> Color {
         if Preferences.shared.colorMode == .fileType {
-            return node.isDirectory ? Palette.folderGray.mix(.white, 0.3).color : FileCategory.of(node.fileExtension).rgb.color
+            return node.isDirectory ? Palette.folderGray.mix(.white, 0.3).color : Preferences.shared.fileTypes.rgb(Preferences.shared.fileTypes.category(of: node.fileExtension)).color
         }
         if let i = model.mapColors.byNode[ObjectIdentifier(node)] { return Palette.base(i).color }
         if node.displaySize > 0, let i = model.mapColors.others { return Palette.base(i).color.opacity(0.5) }

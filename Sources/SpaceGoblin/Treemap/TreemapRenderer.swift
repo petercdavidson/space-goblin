@@ -126,11 +126,14 @@ enum TreemapRenderer {
                 }
             }
             if item.hasHeader && r.width >= 26 * k && r.height >= 13 * k {
-                drawHeader(name: item.label, size: item.node.displaySize, in: r, fill: fill)
+                let amount = style.sizeBy == .items
+                    ? Fmt.count(item.node.displayCount) + (item.node.displayCount == 1 ? " file" : " files")
+                    : Fmt.size(item.node.displaySize)
+                drawHeader(name: item.label, amount: amount, in: r, fill: fill)
             }
 
         case .file:
-            let fill = Palette.fileFill(colorIndex: item.colorIndex, category: item.category, mode: mode).muted(muted)
+            let fill = Palette.fileFill(colorIndex: item.colorIndex, category: style.fileTypes.rgb(item.category), mode: mode).muted(muted)
             if r.width >= 14 && r.height >= 14 {
                 let f = min(30, r.width * 0.3, r.height * 0.3, max(9, min(r.width, r.height) * 0.12)).rounded()
                 let doc = CGMutablePath()
@@ -166,7 +169,7 @@ enum TreemapRenderer {
                 ctx.setFillColor(fill.cg())
                 ctx.fill(r)
             }
-            if style.showText && r.width >= 30 * k && r.height >= 15 * k {
+            if style.showFileNames && r.width >= 30 * k && r.height >= 15 * k {
                 let t = fill.prefersDarkText ? darkText : lightText
                 let showSize = r.height >= 34 * k && r.width >= 40 * k
                 let y = r.midY - (showSize ? lineH : lineH / 2)
@@ -204,7 +207,7 @@ enum TreemapRenderer {
             ctx.setStrokeColor(base.mix(.black, 0.3).cg())
             ctx.setLineWidth(1)
             ctx.strokePath()
-            if !style.showText {
+            if !style.showFileNames {
             } else if r.width >= 56 * k && r.height >= 30 * k {
                 drawPill(lines: ["\(Fmt.count(item.aggregateCount)) items", Fmt.size(item.aggregateSize)], in: r, ctx: ctx)
             } else if r.width >= 56 * k && r.height >= 16 * k {
@@ -237,7 +240,7 @@ enum TreemapRenderer {
             ctx.setLineDash(phase: 0, lengths: [4, 3])
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-            if style.showText && r.width >= 60 * k && r.height >= 34 * k {
+            if style.showFileNames && r.width >= 60 * k && r.height >= 34 * k {
                 let t = lightText
                 let y = r.midY - lineH
                 ("Free Space" as NSString).draw(in: CGRect(x: r.minX + 4, y: y, width: r.width - 8, height: lineH), withAttributes: t.name)
@@ -269,7 +272,7 @@ enum TreemapRenderer {
             ctx.setStrokeColor(RGB.white.cg(0.14))
             ctx.setLineWidth(1)
             ctx.strokePath()
-            if !style.showText {
+            if !style.showFileNames {
             } else if r.width >= 90 * k && r.height >= 34 * k {
                 drawPill(lines: ["Unreadable & system", Fmt.size(item.node.displaySize)], in: r, ctx: ctx)
             } else if r.width >= 60 * k && r.height >= 18 * k {
@@ -302,18 +305,18 @@ enum TreemapRenderer {
             ctx.setLineDash(phase: 0, lengths: [2, 4])
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-            if style.showText && r.width >= 80 * k && r.height >= 34 * k {
+            if style.showFileNames && r.width >= 80 * k && r.height >= 34 * k {
                 drawPill(lines: ["Still scanning", "≈ " + Fmt.size(item.size)], in: r, ctx: ctx)
             }
         }
     }
 
-    private static func drawHeader(name: String, size: Int64, in r: CGRect, fill: RGB) {
+    private static func drawHeader(name: String, amount: String, in r: CGRect, fill: RGB) {
         let t = fill.prefersDarkText ? darkText : lightText
         let textRect = CGRect(x: r.minX + 6, y: r.minY + 2 * k, width: r.width - 12, height: lineH)
         var nameRect = textRect
         if r.width > 110 * k {
-            let sizeStr = Fmt.size(size) as NSString
+            let sizeStr = amount as NSString
             let sw = sizeStr.size(withAttributes: t.headerSize).width
             let nw = (name as NSString).size(withAttributes: t.header).width
             if nw + sw + 14 <= textRect.width {

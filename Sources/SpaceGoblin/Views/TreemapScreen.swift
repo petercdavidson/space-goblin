@@ -83,8 +83,8 @@ struct TreemapScreen: View {
 /// The divider between the map and the list; drag it to resize the list.
 struct ListResizeHandle: View {
     @Binding var width: Double
+    var range: ClosedRange<Double> = 220...560
     @State private var startWidth: Double?
-    static let range: ClosedRange<Double> = 220...560
 
     var body: some View {
         Rectangle()
@@ -102,7 +102,7 @@ struct ListResizeHandle: View {
                             .onChanged { v in
                                 let start = startWidth ?? width
                                 startWidth = start
-                                width = min(Self.range.upperBound, max(Self.range.lowerBound, start - v.translation.width)).rounded()
+                                width = min(range.upperBound, max(range.lowerBound, start - v.translation.width)).rounded()
                             }
                             .onEnded { _ in startWidth = nil }
                     )
@@ -245,13 +245,15 @@ struct OptionsMenu: View {
             Toggle("Show Info on Hover", isOn: $prefs.showHoverInfo)
             Toggle("Animate Zooming", isOn: $prefs.animateZoom)
             Divider()
-            Toggle("Show Text", isOn: $prefs.showText)
+            Picker("Size Boxes By", selection: $prefs.sizeBy) {
+                ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Show File Names", isOn: $prefs.showFileNames)
             Picker("Show Folder Names", selection: $prefs.folderNameDepth) {
                 ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
             }
-            .disabled(!prefs.showText)
             Toggle("Combine Nested Folders", isOn: $prefs.combineChains)
-            SettingsLink { Text("Rounding, Spacing & Text Size…") }
+            SettingsLink { Text("Rounding, Spacing, Text Size & File Types…") }
             Divider()
             Button("Zoom Out") { model.zoomOut() }.disabled(!model.canZoomOut)
             Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }.disabled(!model.canZoomOut)
@@ -476,7 +478,7 @@ struct HoverCard: View {
         case .unaccounted: "In use on \(item.node.root.displayName), but not visible to the scan"
         case .directory: item.node.flags.contains(.package) ? "Package" : "Folder"
         case .file:
-            Preferences.shared.colorMode == .fileType ? item.category.title : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")
+            Preferences.shared.colorMode == .fileType ? Preferences.shared.fileTypes.name(item.category) : (item.node.fileExtension.isEmpty ? "File" : item.node.fileExtension.uppercased() + " file")
         }
     }
 }
@@ -604,12 +606,13 @@ struct StatusBar: View {
         let _ = model.treeVersion  // see BreadcrumbBar
         HStack(spacing: 12) {
             if let focus = model.focus {
-                Text("\(Fmt.size(focus.usedDisplaySize)) · \(Fmt.count(focus.fileCount)) files\(focus.flags.contains(.scanning) ? " so far" : "")")
+                Text("\(Fmt.size(focus.usedDisplaySize)) · \(Fmt.count(Preferences.shared.sizeBy == .items ? focus.displayCount : focus.fileCount)) files\(focus.flags.contains(.scanning) ? " so far" : "")")
                     .monospacedDigit()
             }
             if let r = model.result {
-                Text("Scanned \(Fmt.shortDate(r.date)) in \(Fmt.duration(r.duration))")
-                    .foregroundStyle(.tertiary)
+                Text("Scanned \(Fmt.relative(r.date)) in \(Fmt.duration(r.duration))")
+                    .foregroundStyle(Fmt.ageStyle(r.date, otherwise: .tertiary))
+                    .help("Scanned \(Fmt.date(r.date)). Turns orange after a day and red after a week.")
                 if r.unreadableCount > 0 {
                     UnreadableButton(result: r)
                 }
@@ -638,15 +641,23 @@ struct StatusBar: View {
         .overlay(alignment: .top) { Divider() }
     }
 
+    /// File-type colors in this folder, biggest first. Click it to edit the categories.
     private var legend: some View {
-        HStack(spacing: 10) {
-            ForEach(model.categoryTotals().prefix(7), id: \.0) { cat, size in
-                HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2).fill(cat.rgb.color).frame(width: 9, height: 9)
-                    Text(cat.title)
-                    Text(Fmt.size(size)).foregroundStyle(.secondary).monospacedDigit()
+        let types = Preferences.shared.fileTypes
+        return SettingsLink {
+            HStack(spacing: 10) {
+                ForEach(model.categoryTotals().prefix(7), id: \.0) { cat, size in
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(types.rgb(cat).color).frame(width: 9, height: 9)
+                        Text(types.name(cat))
+                        Text(Fmt.size(size)).foregroundStyle(.secondary).monospacedDigit()
+                    }
                 }
+                Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
             }
         }
+        .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { SettingsTab.select(.fileTypes) })
+        .help("Files are colored by extension. Click to change the categories, their colors and extensions (Settings → File Types).")
     }
 }

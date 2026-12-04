@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// One scanned location: a live scan while it runs, then its results, kept (and saved to disk,
-/// see `ScanArchive`) for 24 hours, until the location is rescanned, or until the user closes
+/// see `ScanArchive`) until the location is rescanned, or until the user closes
 /// it. Shared by all windows.
 ///
 /// While scanning, the tree grows on the main thread: every refresh takes the directory reads
@@ -388,7 +388,7 @@ final class ScanStore {
         }
     }
 
-    /// Brings back the results saved in the last 24 hours (decoded in the background).
+    /// Brings back the saved results (decoded in the background).
     private func restoreSaved() {
         guard ScanArchive.enabled else { return }
         Task.detached(priority: .userInitiated) {
@@ -402,7 +402,7 @@ final class ScanStore {
         }
     }
 
-    /// Forgets results older than 24 hours.
+    /// Forgets results older than `ScanArchive.lifetime` (no limit since 2.13).
     func closeExpired() {
         for s in sessions where s.isExpired { close(s) }
     }

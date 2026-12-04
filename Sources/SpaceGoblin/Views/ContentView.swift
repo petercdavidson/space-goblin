@@ -124,35 +124,101 @@ struct ToastView: View {
     }
 }
 
+/// Settings is split into tabs so the window isn't so tall.
+enum SettingsTab: String {
+    case general, appearance, fileTypes, hide
+
+    /// Opens Settings on this tab next time (call just before a SettingsLink opens it).
+    static func select(_ tab: SettingsTab) {
+        UserDefaults.standard.set(tab.rawValue, forKey: "settingsTab")
+    }
+}
+
 struct SettingsView: View {
+    @AppStorage("settingsTab") private var tab: SettingsTab = .general
+
+    var body: some View {
+        TabView(selection: $tab) {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            AppearanceSettings()
+                .tabItem { Label("Map Appearance", systemImage: "square.grid.2x2") }
+                .tag(SettingsTab.appearance)
+            FileTypeSettings()
+                .tabItem { Label("File Types", systemImage: "paintpalette") }
+                .tag(SettingsTab.fileTypes)
+            HideSettings()
+                .tabItem { Label("Hide", systemImage: "eye.slash") }
+                .tag(SettingsTab.hide)
+        }
+        .frame(width: 560)
+    }
+}
+
+private struct GeneralSettings: View {
     @Bindable private var prefs = Preferences.shared
 
     var body: some View {
         Form {
-            Section("Treemap") {
+            Section {
+                Picker("Size boxes by", selection: $prefs.sizeBy) {
+                    ForEach(SizeBy.allCases) { Text($0.title).tag($0) }
+                }
                 Picker("Color by", selection: $prefs.colorMode) {
                     ForEach(ColorMode.allCases) { Text($0.title).tag($0) }
                 }
-                Picker("While scanning, show", selection: $prefs.scanDisplay) {
+            } footer: {
+                Text("Number of Files sizes each box by how many files are inside it, instead of how much space they take.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("While Scanning") {
+                Picker("Show", selection: $prefs.scanDisplay) {
                     ForEach(ScanDisplay.allCases) { Text($0.title).tag($0) }
                 }
                 Picker("Live map updates", selection: $prefs.liveUpdates) {
                     Text("Fast (several times a second)").tag(LiveUpdates.fast)
                     Text("Calm (about once a second)").tag(LiveUpdates.calm)
                 }
+            }
+            Section("Behavior") {
                 Toggle("Show info when hovering", isOn: $prefs.showHoverInfo)
                 Toggle("Animate zooming", isOn: $prefs.animateZoom)
             }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Bindable private var prefs = Preferences.shared
+
+    private var isDefault: Bool {
+        var s = prefs.style
+        s.sizeBy = .space
+        s.fileTypes = .standard
+        return s == TreemapStyle()
+    }
+
+    var body: some View {
+        Form {
             Section {
-                Toggle("Show text", isOn: $prefs.showText)
+                Toggle("Show file names", isOn: $prefs.showFileNames)
                 Picker("Show folder names", selection: $prefs.folderNameDepth) {
                     ForEach(FolderNameDepth.choices, id: \.self) { Text(FolderNameDepth.title($0)).tag($0) }
                 }
-                .disabled(!prefs.showText)
                 Toggle("Combine nested folders (a/b/c)", isOn: $prefs.combineChains)
                 AppearanceSlider(title: "Text size", value: $prefs.textScale, range: 0.7...1.6, step: 0.1,
                                  format: { "\(Int(($0 * 100).rounded()))%" })
-                    .disabled(!prefs.showText)
+                    .disabled(!prefs.showFileNames && prefs.folderNameDepth < 0)
+            } header: {
+                Text("Text")
+            } footer: {
+                Text("Turning folder names off, or off below a level, also removes their name strips, which leaves room for more boxes. File names includes sizes and the labels on blocks like free space.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Shape and Spacing") {
                 AppearanceSlider(title: "Corner rounding", value: $prefs.cornerRadius, range: 0...12, step: 1,
                                  format: { $0 == 0 ? "Square" : "\(Int($0)) pt" })
                 AppearanceSlider(title: "Space between boxes", value: $prefs.boxGap, range: 0...6, step: 0.5,
@@ -161,20 +227,126 @@ struct SettingsView: View {
                                  format: pointsLabel)
                 AppearanceSlider(title: "Space between files", value: $prefs.fileGap, range: 0...4, step: 0.5,
                                  format: pointsLabel)
-                Button("Reset Appearance") { prefs.resetAppearance() }
-                    .disabled(prefs.style == TreemapStyle())
-            } header: {
-                Text("Map Appearance")
-            } footer: {
-                Text("Hiding text, or folder names below a level, also removes their name strips, which leaves room for more boxes.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Button("Reset Appearance") { prefs.resetAppearance() }
+                    .disabled(isDefault)
+            }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Edit the categories Color By File Type uses: names, colors and extensions.
+private struct FileTypeSettings: View {
+    @Bindable private var prefs = Preferences.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("With Color by File Type, each file takes the color of the first category below that lists its extension; files in no category are Other. Folders are gray. Files inside a package (like an .app) whose extension is listed take the package’s color, so everything in an app counts as Apps.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List {
+                ForEach($prefs.fileTypes.categories) { $cat in
+                    FileTypeRow(category: $cat, onChange: rebuild) {
+                        prefs.fileTypes.categories.removeAll { $0.id == cat.id }
+                        rebuild()
+                    }
+                }
+                .onMove { from, to in
+                    prefs.fileTypes.categories.move(fromOffsets: from, toOffset: to)
+                    rebuild()
+                }
+                HStack(spacing: 10) {
+                    ColorPicker("", selection: Binding(
+                        get: { (RGB(hex: prefs.fileTypes.otherHex) ?? FileTypes.defaultOther).color },
+                        set: { prefs.fileTypes.otherHex = RGB($0).hex }
+                    ), supportsOpacity: false)
+                    .labelsHidden()
+                    Text("Other").fontWeight(.medium)
+                    Text("Every extension not listed above").foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.vertical, 3)
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+            .frame(height: 400)
+            HStack {
+                Button {
+                    prefs.fileTypes.categories.append(FileTypeCategory(name: "New Category", hex: Palette.base(prefs.fileTypes.categories.count).hex, extensions: []))
+                    rebuild()
+                } label: { Label("Add Category", systemImage: "plus") }
+                Spacer()
+                Text("Drag to reorder").font(.caption).foregroundStyle(.tertiary)
+                Button("Reset to Defaults") { prefs.fileTypes = .standard }
+                    .disabled(prefs.fileTypes == .standard)
+            }
+        }
+        .padding(20)
+    }
+
+    private func rebuild() { prefs.fileTypes.rebuildLookup() }
+}
+
+private struct FileTypeRow: View {
+    @Binding var category: FileTypeCategory
+    let onChange: () -> Void
+    let onDelete: () -> Void
+    @State private var extText = ""
+    @FocusState private var editingExts: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            ColorPicker("", selection: Binding(
+                get: { category.rgb.color },
+                set: { category.hex = RGB($0).hex }
+            ), supportsOpacity: false)
+            .labelsHidden()
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Name", text: $category.name)
+                    .textFieldStyle(.plain)
+                    .fontWeight(.medium)
+                TextField("Extensions, like jpg png heic", text: $extText, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1...4)
+                    .focused($editingExts)
+                    .onSubmit(commit)
+            }
+            Button(action: onDelete) { Image(systemName: "minus.circle") }
+                .buttonStyle(.borderless)
+                .help("Remove this category (its files become Other)")
+        }
+        .padding(.vertical, 3)
+        .onAppear { extText = category.extensions.joined(separator: " ") }
+        .onChange(of: editingExts) { if !editingExts { commit() } }
+    }
+
+    private func commit() {
+        let exts = FileTypes.parseExtensions(extText)
+        extText = exts.joined(separator: " ")
+        guard exts != category.extensions else { return }
+        category.extensions = exts
+        onChange()
+    }
+}
+
+private struct HideSettings: View {
+    @Bindable private var prefs = Preferences.shared
+
+    var body: some View {
+        Form {
             Section("Hide") {
                 Toggle("Free space", isOn: $prefs.hideFreeSpace)
                 Toggle("Unreadable & system space (disk scans)", isOn: $prefs.hideUnaccounted)
                 Toggle("Still-scanning space (while a disk scan runs)", isOn: $prefs.hideUnscanned)
                 Toggle("Hidden files", isOn: $prefs.hideHidden)
                 Toggle("Restricted files (owned by other users)", isOn: $prefs.hideRestricted)
+            }
+            Section("Items You’ve Hidden") {
                 if prefs.ignoredPaths.isEmpty {
                     Text("Nothing hidden. Right-click an item in the treemap and choose Hide.")
                         .foregroundStyle(.secondary)
@@ -191,16 +363,16 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 540)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// Choices for Show Folder Names: 0 means every level.
+/// Choices for Show Folder Names: 0 means every level, -1 none.
 enum FolderNameDepth {
-    static let choices = [0, 1, 2, 3, 4, 5]
+    static let choices = [-1, 1, 2, 3, 4, 5, 0]
     static func title(_ n: Int) -> String {
         switch n {
+        case -1: "Off"
         case 0: "At all levels"
         case 1: "Top level only"
         default: "\(n) levels deep"

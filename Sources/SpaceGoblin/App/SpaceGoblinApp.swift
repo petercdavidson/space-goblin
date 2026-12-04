@@ -78,10 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.alertStyle = .warning
             if running.count == 1 {
                 alert.messageText = "Quit while “\(running[0].displayName)” is still scanning?"
-                alert.informativeText = "The scan will stop. What it has read so far is kept for 24 hours, and you can resume it from the Home screen."
+                alert.informativeText = "The scan will stop. What it has read so far is kept, and you can resume it from the Home screen."
             } else {
                 alert.messageText = "Quit while \(running.count) scans are still running?"
-                alert.informativeText = "The scans will stop. What they’ve read so far is kept for 24 hours, and you can resume them from the Home screen."
+                alert.informativeText = "The scans will stop. What they’ve read so far is kept, and you can resume them from the Home screen."
             }
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")

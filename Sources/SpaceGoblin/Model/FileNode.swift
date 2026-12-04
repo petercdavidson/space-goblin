@@ -42,6 +42,8 @@ final class FileNode: @unchecked Sendable {
     var displaySize: Int64
     /// Number of regular files in this subtree (1 for a file).
     var fileCount: Int
+    /// Files shown after ignore filters are applied (Size By: Number of Files).
+    var displayCount: Int
     /// Modification date, seconds since 1970.
     var modified: TimeInterval
     unowned(unsafe) var parent: FileNode?
@@ -55,6 +57,7 @@ final class FileNode: @unchecked Sendable {
         self.size = size
         self.displaySize = size
         self.fileCount = kind == .file ? 1 : 0
+        self.displayCount = self.fileCount
         self.modified = modified
     }
 
@@ -194,11 +197,12 @@ extension FileNode {
 
         guard kind == .directory else {
             displaySize = hidden ? 0 : size
+            displayCount = hidden || kind != .file ? 0 : 1
             return
         }
         guard !onlyDirty || flags.contains(.dirty) else {
             // Unchanged since the last pass: raw size and display size still hold.
-            if hidden { displaySize = 0 }
+            if hidden { displaySize = 0; displayCount = 0 }
             return
         }
         flags.remove(.dirty)
@@ -206,6 +210,7 @@ extension FileNode {
         var total: Int64 = 0
         var count = 0
         var shown: Int64 = 0
+        var shownCount = 0
         for c in children {
             c.recompute(o, ignored: ignored, isRoot: false, parentHidden: hidden, onlyDirty: onlyDirty)
             if !c.isPseudo {
@@ -213,6 +218,7 @@ extension FileNode {
                 count += c.fileCount
             }
             shown += c.displaySize
+            shownCount += c.displayCount
         }
         size = total
         fileCount = count
@@ -221,5 +227,6 @@ extension FileNode {
             children.sort { a, b in a.sortRank != b.sortRank ? a.sortRank < b.sortRank : a.displaySize > b.displaySize }
         }
         displaySize = hidden ? 0 : shown
+        displayCount = hidden ? 0 : shownCount
     }
 }

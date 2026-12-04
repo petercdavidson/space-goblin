@@ -50,6 +50,21 @@ enum LiveUpdates: String, CaseIterable, Identifiable {
     }
 }
 
+/// What box sizes on the map stand for.
+enum SizeBy: String, CaseIterable, Identifiable {
+    /// Space on disk.
+    case space
+    /// Number of files.
+    case items
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .space: "Disk Space"
+        case .items: "Number of Files"
+        }
+    }
+}
+
 /// How the map is drawn: corner rounding, spacing, text. Passed to layout and rendering.
 struct TreemapStyle: Equatable {
     static let defaultCornerRadius: Double = 4
@@ -68,19 +83,22 @@ struct TreemapStyle: Equatable {
     var fileGap: CGFloat = defaultFileGap
     /// Text size, relative to the standard 11 pt.
     var textScale: CGFloat = defaultTextScale
-    /// Off: no names, sizes or labels at all, and folders get no name strip, leaving more room.
-    var showText = true
-    /// Folders this many levels below the current view and deeper get no name strip. 0 = all levels.
+    /// File names and sizes, and the labels on small-items, free-space and similar blocks.
+    var showFileNames = true
+    /// Folders this many levels below the current view and deeper get no name strip.
+    /// 0 = all levels, -1 = none (folders get no name strip at all, leaving more room).
     var folderNameDepth = 0
     /// A folder that holds nothing but one other folder (and so on) is drawn as one box, "a/b/c".
     var combineChains = false
+    var sizeBy: SizeBy = .space
+    var fileTypes: FileTypes = .standard
 
     /// Height of a folder's name strip.
     var headerHeight: CGFloat { (17 * textScale).rounded() }
 
     /// Whether a folder at `depth` (0 = top level of the view) shows its name.
     func showsFolderName(depth: Int) -> Bool {
-        showText && (folderNameDepth == 0 || depth < folderNameDepth)
+        folderNameDepth == 0 || (folderNameDepth > 0 && depth < folderNameDepth)
     }
 }
 
@@ -112,9 +130,16 @@ final class Preferences {
     var nestedPadding: Double { didSet { defaults.set(nestedPadding, forKey: "nestedPadding") } }
     var fileGap: Double { didSet { defaults.set(fileGap, forKey: "fileGap") } }
     var textScale: Double { didSet { defaults.set(textScale, forKey: "textScale") } }
-    var showText: Bool { didSet { defaults.set(showText, forKey: "showText") } }
+    var showFileNames: Bool { didSet { defaults.set(showFileNames, forKey: "showFileNames") } }
     var folderNameDepth: Int { didSet { defaults.set(folderNameDepth, forKey: "folderNameDepth") } }
     var combineChains: Bool { didSet { defaults.set(combineChains, forKey: "combineChains") } }
+    var sizeBy: SizeBy { didSet { defaults.set(sizeBy.rawValue, forKey: "sizeBy") } }
+    /// File-type categories for Color By File Type (Settings → File Types).
+    var fileTypes: FileTypes {
+        didSet { defaults.set(try? JSONEncoder().encode(fileTypes), forKey: "fileTypes") }
+    }
+    /// Width of the Home screen's sidebar (New Scan and Recent Scans).
+    var homeSidebarWidth: Double { didSet { defaults.set(homeSidebarWidth, forKey: "homeSidebarWidth") } }
     /// Width of the list beside the map.
     var listWidth: Double { didSet { defaults.set(listWidth, forKey: "listWidth") } }
 
@@ -128,8 +153,9 @@ final class Preferences {
             "nestedPadding": TreemapStyle.defaultNestedPadding,
             "fileGap": TreemapStyle.defaultFileGap,
             "textScale": TreemapStyle.defaultTextScale,
-            "showText": true,
+            "showFileNames": true,
             "listWidth": 300.0,
+            "homeSidebarWidth": 340.0,
         ])
         colorMode = ColorMode(rawValue: d.string(forKey: "colorMode") ?? "") ?? .folder
         scanDisplay = ScanDisplay(rawValue: d.string(forKey: "scanDisplay") ?? "") ?? .liveMap
@@ -148,16 +174,27 @@ final class Preferences {
         nestedPadding = d.double(forKey: "nestedPadding")
         fileGap = d.double(forKey: "fileGap")
         textScale = d.double(forKey: "textScale")
-        showText = d.bool(forKey: "showText")
+        // Before 2.13 one Show Text setting covered both; carry it over once.
+        if d.object(forKey: "showText") != nil {
+            if !d.bool(forKey: "showText") {
+                d.set(false, forKey: "showFileNames")
+                d.set(-1, forKey: "folderNameDepth")
+            }
+            d.removeObject(forKey: "showText")
+        }
+        showFileNames = d.bool(forKey: "showFileNames")
         folderNameDepth = d.integer(forKey: "folderNameDepth")
         combineChains = d.bool(forKey: "combineChains")
         listWidth = d.double(forKey: "listWidth")
+        sizeBy = SizeBy(rawValue: d.string(forKey: "sizeBy") ?? "") ?? .space
+        fileTypes = d.data(forKey: "fileTypes").flatMap { try? JSONDecoder().decode(FileTypes.self, from: $0) } ?? .standard
+        homeSidebarWidth = d.double(forKey: "homeSidebarWidth")
     }
 
     var style: TreemapStyle {
         TreemapStyle(cornerRadius: cornerRadius, boxGap: boxGap, nestedPadding: nestedPadding, fileGap: fileGap,
-                     textScale: textScale, showText: showText, folderNameDepth: folderNameDepth,
-                     combineChains: combineChains)
+                     textScale: textScale, showFileNames: showFileNames, folderNameDepth: folderNameDepth,
+                     combineChains: combineChains, sizeBy: sizeBy, fileTypes: fileTypes)
     }
 
     /// Puts rounding, spacing and text back the way they come.
@@ -167,7 +204,7 @@ final class Preferences {
         nestedPadding = TreemapStyle.defaultNestedPadding
         fileGap = TreemapStyle.defaultFileGap
         textScale = TreemapStyle.defaultTextScale
-        showText = true
+        showFileNames = true
         folderNameDepth = 0
         combineChains = false
     }

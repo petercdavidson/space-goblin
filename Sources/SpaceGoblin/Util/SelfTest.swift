@@ -294,9 +294,37 @@ enum SelfTest {
                 let shallow = TreemapLayout.build(root: top, bounds: box, style: style)
                 check(shallow.first { $0.node === a }?.hasHeader == true && shallow.first { $0.node === b }?.hasHeader == false,
                       "folder names only down to the chosen level")
-                style.showText = false
+                style.folderNameDepth = -1
                 check(!TreemapLayout.build(root: top, bounds: box, style: style).contains { $0.hasHeader },
-                      "hiding text removes all folder name strips")
+                      "folder names off removes all folder name strips")
+
+                // A Finder .DS_Store beside the only subfolder doesn't stop a two-folder chain.
+                let ds = FileNode(name: ".DS_Store", kind: .file, size: 6)
+                ds.parent = a; a.children = [b, ds]
+                top.applyFilters(FilterOptions())
+                style = TreemapStyle()
+                style.combineChains = true
+                check(TreemapLayout.build(root: top, bounds: box, style: style).filter { $0.kind == .directory }.map(\.label) == ["a/b"],
+                      "combining ignores .DS_Store")
+
+                // Size by number of files: b's 3 files outweigh other.bin's 1 despite being smaller.
+                style = TreemapStyle()
+                style.sizeBy = .items
+                let counted = TreemapLayout.build(root: top, bounds: box, style: style)
+                let aRect = counted.first { $0.node === a }?.rect ?? .zero
+                let oRect = counted.first { $0.node === other }?.rect ?? .zero
+                check(top.displayCount == 5 && aRect.width * aRect.height > 2.5 * oRect.width * oRect.height,
+                      "size by number of files")
+
+                // File types: typed extensions are cleaned up, and edits change the lookup.
+                var types = FileTypes.standard
+                check(FileTypes.parseExtensions("*.JPG, .png  tiff png") == ["jpg", "png", "tiff"], "extension parsing")
+                types.categories[0].extensions.append("xyz")
+                types.rebuildLookup()
+                check(types.category(of: "xyz") == 0 && types.category(of: "nope") == FileTypes.other
+                      && FileTypes.standard.category(of: "jpg") == 2, "file type lookup")
+                let round = try? JSONDecoder().decode(FileTypes.self, from: JSONEncoder().encode(types))
+                check(round == types && round?.category(of: "xyz") == 0, "file types save and load")
             }
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
             exit(failures == 0 ? 0 : 1)

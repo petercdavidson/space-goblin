@@ -7,6 +7,31 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.13.0 (build 17) — 2026-12-04
+
+- **Size boxes by number of files.** New **Size Boxes By** setting (Settings → General, or the
+  Options menu): **Disk Space** (as before) or **Number of Files**, which sizes each box by how
+  many files are inside it. Folder name strips then show file counts.
+- **Edit the file-type colors.** Settings → **File Types** lists the categories Color By File
+  Type uses: change a category's name, color and extensions, add or remove categories, drag to
+  reorder (the first category that lists an extension wins), or Reset to Defaults. Packages
+  whose extension is listed (not just apps) color everything inside them with their category.
+  The legend in the status bar now opens these settings when clicked.
+- **File names and folder names hide separately.** **Show Text** is replaced by **Show File
+  Names** (names, sizes and block labels) and **Show Folder Names**, which now has an **Off**
+  choice. An old Show Text setting that was off carries over as both off.
+- **Settings has tabs** (General, Map Appearance, File Types, Hide), so the window isn't so tall.
+- **Resizable Home sidebar.** Drag the divider beside New Scan and Recent Scans; the width is
+  remembered.
+- **Scan results are kept until you close them** instead of for 24 hours. "Scanned … ago" turns
+  orange once results are over a day old and red after a week (Home screen, Recent Scans and the
+  map's status bar).
+- **Combine Nested Folders** now also combines a folder whose only other content is Finder
+  clutter (`.DS_Store`, `.localized`, `Icon`), so two-folder chains like `folder/subfolder`
+  combine as expected.
+- **Fix:** the map's dark background no longer reaches up under the toolbar, which made an odd
+  dark band in the header above the map.
+
 ## 2.12.0 (build 16) — 2026-12-04
 
 - **Map appearance settings.** Settings → Map Appearance has sliders for **Corner rounding**

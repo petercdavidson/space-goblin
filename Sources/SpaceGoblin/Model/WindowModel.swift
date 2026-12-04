@@ -32,7 +32,7 @@ final class WindowModel {
 
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored weak var treemapView: TreemapNSView?
-    @ObservationIgnored private var legendCache: (key: ObjectIdentifier, version: Int, date: Date, value: [(FileCategory, Int64)])?
+    @ObservationIgnored private var legendCache: (key: ObjectIdentifier, version: Int, date: Date, types: FileTypes, value: [(Int, Int64)])?
     /// Where each session was zoomed to when this window last left it.
     @ObservationIgnored private var lastFocus: [UUID: String] = [:]
     /// A folder to zoom into once the running scan finishes (after a rescan or `--focus`).
@@ -112,7 +112,7 @@ final class WindowModel {
     func stopScan() {
         guard let s = session, s.isScanning else { return }
         s.stop()
-        showToast("Scan stopped · Resume it any time in the next 24 hours", systemImage: "pause.circle")
+        showToast("Scan stopped · Resume it any time from the Home screen", systemImage: "pause.circle")
     }
 
     func resumeScan() {
@@ -170,7 +170,7 @@ final class WindowModel {
         guard isInteractive, node.isDirectory, node !== focus,
               !isScanning || !node.flags.contains(.scanning) else { return }
         // With Combine Nested Folders, go straight to the innermost folder of a chain.
-        if Preferences.shared.combineChains, let end = TreemapLayout.chainEnd(of: node),
+        if Preferences.shared.combineChains, let end = TreemapLayout.chainEnd(of: node, sizeBy: Preferences.shared.sizeBy),
            !isScanning || !end.flags.contains(.scanning) {
             focus = end
         } else {
@@ -323,27 +323,30 @@ final class WindowModel {
     // MARK: - Legend
 
     /// Total size per file category under the focus (only used in file-type color mode).
-    func categoryTotals() -> [(FileCategory, Int64)] {
+    /// Bytes per file-type category (`FileTypes` index, -1 for Other) under the current folder, largest first.
+    func categoryTotals() -> [(Int, Int64)] {
         guard let focus else { return [] }
         let key = ObjectIdentifier(focus)
-        if let c = legendCache, c.key == key {
+        let types = Preferences.shared.fileTypes
+        if let c = legendCache, c.key == key, c.types == types {
             // This walks the whole subtree, so during a scan only redo it every few seconds.
             if c.version == treeVersion || (isScanning && Date().timeIntervalSince(c.date) < 3) { return c.value }
         }
-        var totals = [Int64](repeating: 0, count: FileCategory.allCases.count)
-        func walk(_ n: FileNode, _ inherited: FileCategory?) {
+        // Slot 0 is Other; category i is slot i + 1.
+        var totals = [Int64](repeating: 0, count: types.categories.count + 1)
+        func walk(_ n: FileNode, _ inherited: Int?) {
             if n.flags.contains(.excluded) { return }
             switch n.kind {
-            case .file: totals[(inherited ?? FileCategory.of(n.fileExtension)).rawValue] += n.displaySize
+            case .file: totals[(inherited ?? types.category(of: n.fileExtension)) + 1] += n.displaySize
             case .directory:
-                let cat = inherited ?? ((n.flags.contains(.package) && n.fileExtension == "app") ? .application : nil)
+                let cat = inherited ?? types.packageCategory(of: n)
                 for c in n.children { walk(c, cat) }
             case .freeSpace, .unaccounted: break
             }
         }
         walk(focus, nil)
-        let value = FileCategory.allCases.map { ($0, totals[$0.rawValue]) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
-        legendCache = (key, treeVersion, Date(), value)
+        let value = totals.indices.map { ($0 - 1, totals[$0]) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+        legendCache = (key, treeVersion, Date(), types, value)
         return value
     }
 

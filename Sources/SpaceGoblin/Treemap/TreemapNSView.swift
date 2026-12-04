@@ -66,6 +66,9 @@ final class TreemapNSView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        // Keep the map's dark background inside the map. Unclipped, it reached up under the
+        // see-through toolbar (macOS 26), which then showed a dark band over the map.
+        clipsToBounds = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
     }
 
@@ -196,7 +199,7 @@ final class TreemapNSView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.setFillColor(Palette.background.cg())
-        ctx.fill(dirtyRect)
+        ctx.fill(dirtyRect.intersection(bounds))
 
         if let t = transition {
             drawTransition(t, ctx)

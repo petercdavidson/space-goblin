@@ -9,7 +9,9 @@ import Foundation
 /// filtering are recomputed on load. A stopped scan keeps the `.scanning` flag on the folders it
 /// hadn't finished reading, so it can be resumed.
 enum ScanArchive {
-    static let lifetime: TimeInterval = 24 * 60 * 60
+    /// Kept until closed or rescanned (2.13; it used to be 24 hours). The Home screen shows the age
+    /// in orange after a day and red after a week instead.
+    static let lifetime: TimeInterval = .infinity
 
     private static let magic: UInt32 = 0x5347_5343  // "SGSC"
     /// 2 added the "complete" byte (version 1 files are read as complete).

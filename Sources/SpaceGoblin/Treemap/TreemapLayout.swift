@@ -20,7 +20,8 @@ struct TreemapItem {
     let rect: CGRect
     let depth: Int
     let colorIndex: Int
-    let category: FileCategory
+    /// Index into `TreemapStyle.fileTypes` (`FileTypes.other` for none).
+    let category: Int
     var aggregateCount = 0
     var aggregateSize: Int64 = 0
     /// Index of the enclosing directory item, or -1.
@@ -56,27 +57,34 @@ enum TreemapLayout {
                       style: TreemapStyle = TreemapStyle()) -> [TreemapItem] {
         var items: [TreemapItem] = []
         items.reserveCapacity(2048)
-        let inherited: FileCategory? = isApp(root) ? .application : nil
+        let inherited = style.fileTypes.packageCategory(of: root)
         layoutChildren(of: root, in: bounds.insetBy(dx: 2, dy: 2), depth: 0, colorIndex: nil,
                        category: inherited, parent: -1, estimate: scanEstimate, style: style, into: &items)
         return items
     }
 
-    private static func isApp(_ n: FileNode) -> Bool {
-        n.flags.contains(.package) && n.fileExtension == "app"
+    /// What a box's area stands for: bytes, or (Size By: Number of Files) files.
+    static func measure(_ n: FileNode, _ sizeBy: SizeBy) -> Int64 {
+        sizeBy == .items ? Int64(n.displayCount) : n.displaySize
     }
 
     /// The children drawn on the map: not hidden, not empty.
-    private static func visibleChildren(_ node: FileNode) -> [FileNode] {
-        node.children.filter { !$0.flags.contains(.excluded) && $0.displaySize > 0 }
+    private static func visibleChildren(_ node: FileNode, _ sizeBy: SizeBy) -> [FileNode] {
+        node.children.filter { !$0.flags.contains(.excluded) && measure($0, sizeBy) > 0 }
+    }
+
+    /// Files the Finder leaves in folders it has shown (.DS_Store and the like). They don't stop
+    /// a folder from counting as holding just one folder when combining nested folders.
+    static func isFinderClutter(_ n: FileNode) -> Bool {
+        n.kind == .file && (n.name == ".DS_Store" || n.name == ".localized" || n.name == "Icon\r")
     }
 
     /// For a folder that holds nothing but one other folder (and so on), the innermost folder of
-    /// that chain; nil when the folder holds anything else.
-    static func chainEnd(of node: FileNode) -> FileNode? {
+    /// that chain; nil when the folder holds anything else. A chain can be just two folders.
+    static func chainEnd(of node: FileNode, sizeBy: SizeBy = .space) -> FileNode? {
         var cur = node
         while true {
-            let vis = visibleChildren(cur)
+            let vis = visibleChildren(cur, sizeBy).filter { !isFinderClutter($0) }
             guard vis.count == 1, let only = vis.first, only.kind == .directory, !only.isPseudo else { break }
             cur = only
         }
@@ -84,26 +92,29 @@ enum TreemapLayout {
     }
 
     private static func layoutChildren(of node: FileNode, in rect: CGRect, depth: Int, colorIndex: Int?,
-                                       category: FileCategory?, parent: Int, estimate: Int64? = nil,
+                                       category: Int?, parent: Int, estimate: Int64? = nil,
                                        style: TreemapStyle, into items: inout [TreemapItem]) {
         guard rect.width >= 2, rect.height >= 2 else { return }
         var kids: [FileNode] = []
         var free: [FileNode] = []
         var total: Int64 = 0
-        for c in visibleChildren(node) {
+        let by = style.sizeBy
+        for c in visibleChildren(node, by) {
             if c.isPseudo {
                 free.append(c)
             } else {
                 kids.append(c)
-                total += c.displaySize
+                total += measure(c, by)
             }
         }
-        // During a live disk scan, the part of the disk not read yet.
+        // Children are kept sorted by size; by file count they need sorting here.
+        if by == .items { kids.sort { $0.displayCount > $1.displayCount } }
+        // During a live disk scan, the part of the disk not read yet (bytes only).
         var pending: Int64 = 0
-        if node.isRoot, node.flags.contains(.scanning), let estimate {
+        if by == .space, node.isRoot, node.flags.contains(.scanning), let estimate {
             pending = max(0, estimate - total)
         }
-        let freeTotal = free.reduce(Int64(0)) { $0 + $1.displaySize }
+        let freeTotal = free.reduce(Int64(0)) { $0 + measure($1, by) }
         let grand = total + pending + freeTotal
         guard grand > 0 else { return }
 
@@ -111,25 +122,27 @@ enum TreemapLayout {
         let scale = Double(rect.width * rect.height) / Double(grand)
         var shown: [FileNode] = []
         var aggCount = 0
+        var aggMeasure: Int64 = 0
         var aggSize: Int64 = 0
         for k in kids {
-            if Double(k.displaySize) * scale < minArea {
+            if Double(measure(k, by)) * scale < minArea {
                 aggCount += 1
+                aggMeasure += measure(k, by)
                 aggSize += k.displaySize
             } else {
                 shown.append(k)
             }
         }
-        if aggCount <= 1 { shown = kids; aggCount = 0; aggSize = 0 }
+        if aggCount <= 1 { shown = kids; aggCount = 0; aggSize = 0; aggMeasure = 0 }
 
         // Order: folders and files, small items, still scanning, unaccounted and free space.
-        var values = shown.map { Double($0.displaySize) }
+        var values = shown.map { Double(measure($0, by)) }
         let aggIndex = aggCount > 0 ? values.count : -1
-        if aggCount > 0 { values.append(Double(aggSize)) }
+        if aggCount > 0 { values.append(Double(aggMeasure)) }
         let pendingIndex = pending > 0 ? values.count : -1
         if pending > 0 { values.append(Double(pending)) }
         let freeStart = values.count
-        values += free.map { Double($0.displaySize) }
+        values += free.map { Double(measure($0, by)) }
 
         let pad = style.nestedPadding
         let headerH = style.headerHeight
@@ -145,7 +158,7 @@ enum TreemapLayout {
             let ci = colorIndex ?? (i % Palette.bases.count)
 
             if i == aggIndex {
-                var item = TreemapItem(kind: .aggregate, node: node, rect: r, depth: depth, colorIndex: ci, category: category ?? .other)
+                var item = TreemapItem(kind: .aggregate, node: node, rect: r, depth: depth, colorIndex: ci, category: category ?? FileTypes.other)
                 item.aggregateCount = aggCount
                 item.aggregateSize = aggSize
                 item.parent = parent
@@ -153,7 +166,7 @@ enum TreemapLayout {
                 continue
             }
             if i == pendingIndex {
-                var item = TreemapItem(kind: .unscanned, node: node, rect: r, depth: depth, colorIndex: ci, category: .other)
+                var item = TreemapItem(kind: .unscanned, node: node, rect: r, depth: depth, colorIndex: ci, category: FileTypes.other)
                 item.aggregateSize = pending
                 item.parent = parent
                 items.append(item)
@@ -162,7 +175,7 @@ enum TreemapLayout {
             if i >= freeStart {
                 let p = free[i - freeStart]
                 var item = TreemapItem(kind: p.kind == .freeSpace ? .freeSpace : .unaccounted, node: p, rect: r,
-                                       depth: depth, colorIndex: ci, category: .other)
+                                       depth: depth, colorIndex: ci, category: FileTypes.other)
                 item.parent = parent
                 items.append(item)
                 continue
@@ -174,22 +187,25 @@ enum TreemapLayout {
                 break  // handled above
             case .file:
                 var item = TreemapItem(kind: .file, node: child, rect: r, depth: depth, colorIndex: ci,
-                                       category: category ?? FileCategory.of(child.fileExtension))
+                                       category: category ?? style.fileTypes.category(of: child.fileExtension))
                 item.parent = parent
                 items.append(item)
             case .directory:
-                let end = style.combineChains ? chainEnd(of: child) : nil
-                var cat: FileCategory? = category ?? (isApp(child) ? .application : nil)
+                let end = style.combineChains ? chainEnd(of: child, sizeBy: by) : nil
+                var cat: Int? = category ?? style.fileTypes.packageCategory(of: child)
                 if cat == nil, let end {
                     var n: FileNode? = end
-                    while let c = n, c !== child { if isApp(c) { cat = .application; break }; n = c.parent }
+                    while let c = n, c !== child {
+                        if let pc = style.fileTypes.packageCategory(of: c) { cat = pc; break }
+                        n = c.parent
+                    }
                 }
                 let idx = items.count
                 let header = style.showsFolderName(depth: depth)
                 let canExpand = header
                     ? r.width >= 2 * pad + 16 && r.height >= headerH + 8
                     : r.width >= 2 * pad + 8 && r.height >= 2 * pad + 8
-                var item = TreemapItem(kind: .directory, node: child, rect: r, depth: depth, colorIndex: ci, category: cat ?? .other)
+                var item = TreemapItem(kind: .directory, node: child, rect: r, depth: depth, colorIndex: ci, category: cat ?? FileTypes.other)
                 item.parent = parent
                 item.expanded = canExpand
                 item.hasHeader = header

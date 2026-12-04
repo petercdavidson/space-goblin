@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 enum Fmt {
     nonisolated(unsafe) private static let byteFormatter: ByteCountFormatter = {
@@ -39,6 +40,14 @@ enum Fmt {
     /// "2 minutes ago", or "just now" within the last 10 seconds.
     static func relative(_ d: Date) -> String {
         Date().timeIntervalSince(d) < 10 ? "just now" : relativeFormatter.localizedString(for: d, relativeTo: Date())
+    }
+
+    /// For "Scanned 3 days ago": orange once results are over a day old, red over a week.
+    static func ageStyle(_ d: Date, otherwise: some ShapeStyle) -> AnyShapeStyle {
+        let age = Date().timeIntervalSince(d)
+        if age > 7 * 24 * 60 * 60 { return AnyShapeStyle(Color.red) }
+        if age > 24 * 60 * 60 { return AnyShapeStyle(Color.orange) }
+        return AnyShapeStyle(otherwise)
     }
 
     static func size(_ bytes: Int64) -> String { byteFormatter.string(fromByteCount: bytes) }

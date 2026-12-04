@@ -40,14 +40,15 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Divider()
+            // Drag to resize the sidebar; the width is remembered.
+            ListResizeHandle(width: Bindable(Preferences.shared).homeSidebarWidth, range: 260...640)
 
             VStack(spacing: 14) {
                 NewScanCard { model.chooseFolderToScan() }
                 recentsPanel
             }
             .padding(20)
-            .frame(width: 340)
+            .frame(width: Preferences.shared.homeSidebarWidth)
             .background(.background.secondary)
         }
         .onAppear(perform: refresh)
@@ -93,7 +94,7 @@ struct HomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.25)))
     }
 
-    /// Running scans and kept results (for 24 hours, across quits).
+    /// Running scans and kept results (until closed or rescanned, across quits).
     private var scansSection: some View {
         section("Scans", systemImage: "square.stack.3d.up") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
@@ -104,7 +105,7 @@ struct HomeView: View {
                                 close: { model.close(s) })
                 }
             }
-            Text("Scans keep running in the background, and results stay here for 24 hours.")
+            Text("Scans keep running in the background, and results stay here until you close them. The date turns orange after a day and red after a week.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -235,12 +236,12 @@ struct SessionCard: View {
                         Text("Stopped · \(Fmt.size(r.root.size)) · \(Fmt.count(r.root.fileCount)) files so far")
                             .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                         Text("Stopped \(Fmt.relative(r.date)) · \(Fmt.count(session.unreadFolderCount)) folders not read yet")
-                            .font(.caption).foregroundStyle(.tertiary)
+                            .font(.caption).foregroundStyle(Fmt.ageStyle(r.date, otherwise: .tertiary))
                     } else if let r = session.result {
                         Text("\(Fmt.size(r.root.size)) · \(Fmt.count(r.root.fileCount)) files")
                             .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                         Text("Scanned \(Fmt.relative(r.date)) in \(Fmt.duration(r.duration))")
-                            .font(.caption).foregroundStyle(.tertiary)
+                            .font(.caption).foregroundStyle(Fmt.ageStyle(r.date, otherwise: .tertiary))
                     }
                 }
                 Spacer(minLength: 4)
@@ -443,7 +444,9 @@ struct RecentRow: View {
                 .opacity(FileManager.default.fileExists(atPath: item.path) ? 1 : 0.4)
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayPath).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                Text("Last scan: \(Fmt.shortDate(item.date))").font(.caption).foregroundStyle(.secondary)
+                Text("Last scan: \(Fmt.relative(item.date))").font(.caption)
+                    .foregroundStyle(Fmt.ageStyle(item.date, otherwise: .secondary))
+                    .help(Fmt.date(item.date))
             }
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 2) {
