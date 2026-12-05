@@ -60,18 +60,28 @@ enum WindowTabs {
                 showMenu(for: w, tab: clickedTab(w, hit: hit, event: event), event: event)
                 return nil
             }
-            if let viewer = ancestor(of: hit, named: "NSToolbarItemViewer") {
-                // The Options and Hide menus open on a right-click too. Opened after this event
-                // is done, so the menu's tracking loop doesn't run inside the event monitor.
-                if let popup = ancestor(of: hit, where: { $0 is NSPopUpButton }) as? NSPopUpButton {
+            // A toolbar item. (Its anchors are also looked for in the whole title bar, in case a
+            // macOS version names the item's view differently.)
+            let viewer = ancestor(of: hit, named: "NSToolbarItemViewer")
+            let anchor = ContextMenuAnchor.find(in: viewer ?? frame(of: hit), at: event.locationInWindow)
+            if viewer != nil || anchor != nil {
+                // The Options and Hide/Show menus open on a right-click too, the same as a left
+                // click. Opened after this event is done, so the menu's tracking loop doesn't run
+                // inside the event monitor.
+                if let popup = popUpButton(around: hit, in: viewer, at: event.locationInWindow) {
                     DispatchQueue.main.async { popup.performClick(nil) }
+                    return nil
+                }
+                if let anchor, anchor.clickInstead {
+                    // No pop-up button to click (macOS versions build toolbar menus differently),
+                    // so click it: whatever a left click does, a right click does too.
+                    DispatchQueue.main.async { leftClick(at: event.locationInWindow, in: w) }
                     return nil
                 }
                 // SwiftUI's .contextMenu doesn't work in the toolbar (AppKit shows its own
                 // "Icon and Text / Icon Only" menu instead), so items mark their menus with
                 // `.toolbarContextMenu`. Items without one get no menu.
-                if let anchor = ContextMenuAnchor.find(in: viewer, at: event.locationInWindow),
-                   let menu = anchor.makeMenu?(), let view = w.contentView {
+                if let anchor, let menu = anchor.makeMenu?(), let view = w.contentView {
                     DispatchQueue.main.async { NSMenu.popUpContextMenu(menu, with: event, for: view) }
                 }
                 return nil
@@ -84,6 +94,42 @@ enum WindowTabs {
     }
 
     private static func className(_ v: NSView) -> String { NSStringFromClass(type(of: v)) }
+
+    /// The window's frame view (the top of the view tree, title bar included).
+    private static func frame(of view: NSView) -> NSView {
+        var v = view
+        while let s = v.superview { v = s }
+        return v
+    }
+
+    /// The pop-up button that was right-clicked: one the click landed in, or one under the mouse
+    /// inside the same toolbar item.
+    private static func popUpButton(around hit: NSView, in viewer: NSView?, at point: NSPoint) -> NSPopUpButton? {
+        if let p = ancestor(of: hit, where: { $0 is NSPopUpButton }) as? NSPopUpButton { return p }
+        guard let viewer else { return nil }
+        var found: NSPopUpButton?
+        func visit(_ v: NSView) {
+            if found != nil || v.isHiddenOrHasHiddenAncestor { return }
+            if let p = v as? NSPopUpButton, p.bounds.contains(p.convert(point, from: nil)) { found = p; return }
+            v.subviews.forEach(visit)
+        }
+        visit(viewer)
+        return found
+    }
+
+    /// A left click (down and up) at `point` in `w`, for toolbar menus a right click should open.
+    private static func leftClick(at point: NSPoint, in w: NSWindow) {
+        func make(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+        }
+        guard let down = make(.leftMouseDown), let up = make(.leftMouseUp) else { return }
+        // The up waits in the queue: a control that tracks the mouse after the down reads it
+        // there (leaving its menu open, as after a quick click); otherwise it arrives next.
+        NSApp.postEvent(up, atStart: false)
+        w.sendEvent(down)
+    }
 
     private static func ancestor(of view: NSView, named name: String) -> NSView? {
         ancestor(of: view) { className($0) == name }
@@ -180,6 +226,8 @@ struct WindowHook: NSViewRepresentable {
 /// `WindowTabs`' event monitor finds the anchor under the mouse and shows its menu.
 final class ContextMenuAnchor: NSView {
     var makeMenu: (() -> NSMenu?)?
+    /// A right click does what a left click does (for the toolbar's menus).
+    var clickInstead = false
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -200,9 +248,13 @@ final class ContextMenuAnchor: NSView {
 }
 
 private struct ContextMenuAnchorView: NSViewRepresentable {
-    let makeMenu: () -> NSMenu?
+    var makeMenu: (() -> NSMenu?)?
+    var clickInstead = false
     func makeNSView(context: Context) -> ContextMenuAnchor { ContextMenuAnchor() }
-    func updateNSView(_ v: ContextMenuAnchor, context: Context) { v.makeMenu = makeMenu }
+    func updateNSView(_ v: ContextMenuAnchor, context: Context) {
+        v.makeMenu = makeMenu
+        v.clickInstead = clickInstead
+    }
 }
 
 extension View {
@@ -214,5 +266,10 @@ extension View {
             items().forEach(menu.addItem)
             return menu.items.isEmpty ? nil : menu
         })
+    }
+
+    /// A right click on this toolbar menu opens it, the same as a left click.
+    func toolbarMenuOpensOnRightClick() -> some View {
+        background(ContextMenuAnchorView(makeMenu: nil, clickInstead: true))
     }
 }

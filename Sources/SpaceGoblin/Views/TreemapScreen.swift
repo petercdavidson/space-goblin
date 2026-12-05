@@ -182,6 +182,9 @@ struct BreadcrumbBar: View {
             }
         }
         .padding(.horizontal, 6)
+        // Its full width: otherwise, when a size grows in place (a rescan, or a scan running),
+        // the toolbar keeps the old width and cuts the size off.
+        .fixedSize()
     }
 
     private var chevron: some View {
@@ -205,6 +208,7 @@ struct BreadcrumbBar: View {
                     Text(Fmt.amount(node, used: true))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .fixedSize()
                 }
             }
             .padding(.horizontal, 5)
@@ -260,6 +264,7 @@ struct OptionsMenu: View {
             Label("Options", systemImage: "gearshape")
         }
         .help("View options")
+        .toolbarMenuOpensOnRightClick()
     }
 }
 
@@ -298,6 +303,10 @@ struct OptionsMenuItems: View {
         }
         Button(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }
         Button("Show in Finder") { model.performOnSelection(.reveal) }.disabled(!model.isInteractive)
+        Divider()
+        // The same as Space Goblin → Settings… in the menu bar (gear and ⌘, included).
+        SettingsLink { Label("Settings…", systemImage: "gearshape") }
+            .keyboardShortcut(",", modifiers: .command)
     }
 }
 
@@ -308,9 +317,10 @@ struct IgnoreMenu: View {
         Menu {
             IgnoreMenuItems(model: model)
         } label: {
-            Label("Hide", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
+            Label("Hide/Show", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
         }
-        .help(activeCount > 0 ? "\(activeCount) hide rule(s) on" : "Hide free space, hidden files, restricted files or specific items")
+        .help(activeCount > 0 ? "Hide/Show: \(activeCount) hide rule(s) on" : "Hide/Show free space, hidden files, restricted files or specific items")
+        .toolbarMenuOpensOnRightClick()
     }
 
     private var activeCount: Int {
@@ -320,8 +330,8 @@ struct IgnoreMenu: View {
     }
 }
 
-/// The Hide (eye) menu's items. Everything here belongs to this window's scan: changing it
-/// doesn't touch other scans, and new scans start from the defaults in Settings → Hide.
+/// The Hide/Show (eye) menu's items. Everything here belongs to this window's scan: changing it
+/// doesn't touch other scans, and new scans start from the defaults in Settings → Hide/Show.
 struct IgnoreMenuItems: View {
     let model: WindowModel
     @Environment(\.openSettings) private var openSettings
@@ -342,9 +352,9 @@ struct IgnoreMenuItems: View {
     }
 
     var body: some View {
-        // Like layers in Adobe apps: an eye means it's shown, no eye means it's hidden. Click to
-        // switch. (Hiding takes something away, so it isn't shown as a check mark or switch.)
-        Section("Hide") {
+        // Like layers in Adobe apps: an eye means it's shown, a slashed eye means it's hidden.
+        // Click to switch. (Hiding takes something away, so it isn't shown as a check mark.)
+        Section("Hide/Show") {
             eye("Free Space", rule(\.freeSpace))
             eye("Unreadable & System Space", rule(\.unaccounted))
             eye("Still Scanning Space", rule(\.unscanned))
@@ -371,28 +381,44 @@ struct IgnoreMenuItems: View {
         }
     }
 
-    /// A menu item with an eye when the thing is shown (`hidden` off) and a blank space when it's hidden.
+    /// A menu item with an eye when the thing is shown (`hidden` off) and a slashed eye when it's hidden.
     private func eye(_ title: String, _ hidden: Binding<Bool>) -> some View {
         Button { hidden.wrappedValue.toggle() } label: {
-            Label { Text(title) } icon: { Image(nsImage: hidden.wrappedValue ? EyeIcon.blank : EyeIcon.eye) }
+            Label { Text(title) } icon: { Image(nsImage: hidden.wrappedValue ? EyeIcon.slashed : EyeIcon.eye) }
         }
     }
 }
 
-/// The eye for shown items in the Hide menu and Settings → Hide, and a blank the same size.
+/// The eyes in the Hide/Show menu and Settings → Hide/Show: open for shown, slashed for hidden.
+/// They're drawn into plain images the same size (rather than used as SF Symbols), because some
+/// macOS versions leave symbol images out of menus, which dropped the eyes and misaligned the
+/// text in the Hide/Show menu.
 enum EyeIcon {
-    static let eye: NSImage = {
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        let img = NSImage(systemSymbolName: "eye", accessibilityDescription: "Shown")!.withSymbolConfiguration(config)!
-        img.isTemplate = true
-        return img
+    static let eye = make("eye", "Shown")
+    static let slashed = make("eye.slash", "Hidden")
+
+    private static let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+    private static func symbol(_ name: String, _ label: String) -> NSImage {
+        NSImage(systemSymbolName: name, accessibilityDescription: label)!.withSymbolConfiguration(config)!
+    }
+    /// Room for the bigger of the two, so the titles line up whichever eye a row has.
+    private static let size: NSSize = {
+        let a = symbol("eye", "").size, b = symbol("eye.slash", "").size
+        return NSSize(width: ceil(max(a.width, b.width)), height: ceil(max(a.height, b.height)))
     }()
 
-    static let blank: NSImage = {
-        let img = NSImage(size: eye.size)
+    private static func make(_ name: String, _ label: String) -> NSImage {
+        let sym = symbol(name, label)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let r = NSRect(x: rect.midX - sym.size.width / 2, y: rect.midY - sym.size.height / 2,
+                           width: sym.size.width, height: sym.size.height)
+            sym.draw(in: r)
+            return true
+        }
         img.isTemplate = true
+        img.accessibilityDescription = label
         return img
-    }()
+    }
 }
 
 // MARK: - Hover info

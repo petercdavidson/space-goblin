@@ -83,11 +83,15 @@ struct ContentView: View {
                 Button { model.rescanAll() } label: {
                     Label(model.isScanning ? "Restart Scan" : "Rescan", systemImage: "arrow.clockwise")
                 }
-                .help(model.isScanning ? "Start this scan over (⌘R)" : "Scan “\(model.session.map { Fmt.abbreviate($0.path) } ?? "")” again (⌘R)")
+                .help(model.isScanning ? "Start this scan over (⌘R)" : "Rescan “\(model.session.map { Fmt.abbreviate($0.path) } ?? "")” (⌘R)")
                 .disabled(model.session == nil)
                 .toolbarContextMenu {
                     [ClosureMenuItem(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }]
                 }
+            }
+            // Rescan and List each get their own button shape instead of sharing one.
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { prefs.showList.toggle() } label: { Label("List", systemImage: "sidebar.right") }
@@ -168,7 +172,7 @@ struct SettingsView: View {
                 .tabItem { Label("File Types", systemImage: "paintpalette") }
                 .tag(SettingsTab.fileTypes)
             HideSettings()
-                .tabItem { Label("Hide", systemImage: "eye.slash") }
+                .tabItem { Label("Hide/Show", systemImage: "eye.slash") }
                 .tag(SettingsTab.hide)
         }
         .frame(width: 560)
@@ -378,7 +382,7 @@ private struct FileTypeRow: View {
     }
 }
 
-/// The hide rules new scans start with. Each scan keeps its own, changed from the Hide menu
+/// The hide rules new scans start with. Each scan keeps its own, changed from the Hide/Show menu
 /// (the eye in the toolbar), along with the items hidden in it.
 private struct HideSettings: View {
     @Bindable private var prefs = Preferences.shared
@@ -392,9 +396,9 @@ private struct HideSettings: View {
                 eye("Hidden files", $prefs.hideHidden)
                 eye("Restricted files (owned by other users or the system)", $prefs.hideRestricted)
             } header: {
-                Text("Hide in New Scans")
+                Text("Hide/Show in New Scans")
             } footer: {
-                Text("An eye means it’s shown; click to hide it or show it again. These are where new scans start. Scans that are already open or saved keep their own settings: change those, and unhide items you’ve hidden, from the Hide menu (the eye) in the scan’s toolbar.")
+                Text("An eye means it’s shown and a slashed eye means it’s hidden; click to switch. These are where new scans start. Scans that are already open or saved keep their own settings: change those, and unhide items you’ve hidden, from the Hide/Show menu (the eye) in the scan’s toolbar.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -402,14 +406,14 @@ private struct HideSettings: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A row with an eye when the thing is shown (`hidden` off) and an empty space when it's
+    /// A row with an eye when the thing is shown (`hidden` off) and a slashed eye when it's
     /// hidden, like layers in Adobe apps. Click anywhere on the row to switch.
     private func eye(_ title: String, _ hidden: Binding<Bool>) -> some View {
         Button { hidden.wrappedValue.toggle() } label: {
             HStack(spacing: 10) {
-                Image(systemName: "eye")
+                Image(nsImage: hidden.wrappedValue ? EyeIcon.slashed : EyeIcon.eye)
                     .frame(width: 22)
-                    .opacity(hidden.wrappedValue ? 0 : 1)
+                    .foregroundStyle(hidden.wrappedValue ? .secondary : .primary)
                 Text(title)
                     .foregroundStyle(hidden.wrappedValue ? .secondary : .primary)
                 Spacer(minLength: 0)

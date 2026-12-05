@@ -7,6 +7,20 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.20.0 (build 24) — 2026-12-04
+
+- **Hide is now Hide/Show** in the toolbar button, its menu and Settings (tab and heading).
+- **Hidden things get a slashed eye** instead of a blank, in the Hide/Show menu and Settings.
+  The eyes are drawn as plain pictures, so they also show (and the titles line up) on macOS
+  versions that leave symbols out of menus, as Golden Gate did.
+- **Right-clicking the gear or eye button opens its menu on every macOS.** When there's no
+  pop-up button to click (as on Golden Gate), the right click is passed on as a left click.
+- **Settings… at the bottom of the gear menu**, with the gear and ⌘, like the one in the menu bar.
+- **Rescan and List are separate buttons** in the toolbar instead of sharing one shape.
+- **The Rescan button's hover text says Rescan “path” (⌘R).**
+- **Fix:** the size at the end of the path in the toolbar was cut off ("1.61…") when it grew in
+  place, e.g. after a rescan or while scanning. The path now always takes its full width.
+
 ## 2.19.0 (build 23) — 2026-12-04
 
 - **Rescan button in the toolbar**, to the right of the Hide (eye) button; the List button is

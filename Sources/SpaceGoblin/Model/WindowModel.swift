@@ -272,7 +272,7 @@ final class WindowModel {
         guard !node.isRoot, let scan = session?.path else { return }
         prefs.ignore(node.path, in: scan)
         session?.skip(node)  // mid-scan: don't bother reading it
-        showToast("Hiding “\(node.displayName)” · Undo in the Hide menu", systemImage: "eye.slash")
+        showToast("Hiding “\(node.displayName)” · Undo in the Hide/Show menu", systemImage: "eye.slash")
     }
 
     /// `skippedParts`: the folder was ignored mid-scan, so parts of it were never read.
