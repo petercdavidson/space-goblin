@@ -76,13 +76,20 @@ the app from Dropbox don't need the certificate.
 - **List** (toolbar button or ⌥⌘L): a sidebar on the right listing the items in the current view
   with their sizes, sortable by name or size. Clicking a row selects it on the map;
   double-click and right-click work as they do on the map.
+- **Possible Duplicates** (the list's second tab, or ⇧⌘D): files in the current view that match
+  by name, size and date modified, and folders whose contents all match that way (whatever the
+  folders are called), biggest extra space first. It goes only by what the scan already knows;
+  file contents are never read or compared. Click a copy to select it on the map. Hidden items
+  are left out, and it waits for a running scan to finish.
 - **Read-only by design**: Space Goblin never creates, modifies, moves, or deletes files, or
   changes their metadata. Use Show in Finder to act on what you find.
 - **Space** toggles Quick Look for the selection.
 - **Options (gear) menu**: color by Folder or by File Type (with a legend of totals per type),
   hover info on/off, animation on/off, live map updates (Fast/Calm), Show List, Rescan, Show in Finder.
-- **Hide menu**: hide Free Space, Unreadable & System Space, Still Scanning Space, or Hidden
-  Files. Items you hide via right-click are listed there and can be
+- **Hide/Show menu**: hide Free Space, Unreadable & System Space, Hidden Files, or Still
+  Scanning Space, each with its size in grey (Hidden Files: its file count with Size By: Number
+  of Files). The disk-only rows are left out on a folder scan, and Still Scanning Space is grey
+  when no scan is running. Items you hide via right-click are listed there and can be
   unhidden one at a time or with Unhide All. Hidden items are left out of the map and its
   totals and aren't read by later scans. Settings persist and are also in Settings (⌘,).
 
@@ -135,6 +142,7 @@ scripts/make_icon.swift   draws the app icon (build.sh turns it into AppIcon.icn
 ```bash
 BIN="$(swift build -c release --show-bin-path)/SpaceGoblin"
 "$BIN" --bench /Applications                  # scan + print stats, no UI
+"$BIN" --duplicates ~/Pictures                 # scan + list possible duplicates, no UI
 "$BIN" --selftest /path/to/scratch/folder     # exercises live scans, sessions, zoom/rescan/ignore/layout (read-only)
 SG_TRACE=1 "$BIN" --selftest /Applications     # …and prints the cost of each live-scan refresh
 open "build/Space Goblin.app" --args --scan ~/Downloads --focus ~/Downloads/Old

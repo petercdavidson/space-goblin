@@ -11,6 +11,10 @@ struct SpaceGoblinApp: App {
         if let i = args.firstIndex(of: "--bench"), i + 1 < args.count {
             Benchmark.run(path: args[i + 1])
         }
+        // `SpaceGoblin --duplicates <path>` scans a folder and lists its possible duplicates.
+        if let i = args.firstIndex(of: "--duplicates"), i + 1 < args.count {
+            Benchmark.duplicates(path: args[i + 1])
+        }
         if let i = args.firstIndex(of: "--snapshot-strip"), i + 3 < args.count, let w = Double(args[i + 3]) {
             let (path, out) = (args[i + 1], args[i + 2])
             MainActor.assumeIsolated { Snapshot.strip(path: path, out: out, width: w) }
@@ -180,6 +184,11 @@ struct AppCommands: Commands {
             let inTreemap = model?.isInteractive == true
             Toggle("Show List", isOn: Bindable(Preferences.shared).showList)
                 .keyboardShortcut("l", modifiers: [.command, .option])
+            Button("Show Possible Duplicates") {
+                Preferences.shared.listMode = .duplicates
+                Preferences.shared.showList = true
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
             Divider()
             Button("Zoom In") { model?.zoomIntoSelection() }
                 .keyboardShortcut(.downArrow, modifiers: .command)

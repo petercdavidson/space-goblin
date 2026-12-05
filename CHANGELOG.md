@@ -7,6 +7,28 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.24.0 (build 28) — 2026-12-04
+
+- **Possible Duplicates**: the list beside the map has a second tab (or Navigate → Show Possible
+  Duplicates, ⇧⌘D) listing files in the current folder that match another by name, size and
+  date modified, and folders whose contents all match that way, whatever the folders are called.
+  Matching folders are listed once, not every file inside them as well. Biggest extra space
+  first; click a group to see its copies, and a copy to select it on the map (right-click for
+  Show in Finder, Quick Look and Copy Path). It goes only by what the scan already knows: file
+  contents are never read or compared, so check before deleting anything. Hidden items are
+  left out, and it waits for a running scan to finish. A million files take about half a second.
+- **The Hide/Show menu shows how much each row is**, in grey on the right: Free Space,
+  Unreadable & System Space, Hidden Files and Still Scanning Space. Hidden Files shows a file
+  count instead with Size By: Number of Files.
+- **Folder scans leave out the disk-only rows** (Free Space, Unreadable & System Space, Still
+  Scanning Space) from the Hide/Show menu. They're still in Settings as defaults for disk scans.
+- **Still Scanning Space is last** in the Hide/Show menu, and grey when no scan is running
+  (it can still be switched).
+- **Fix:** things being hidden were hard to see shrinking away unless you held Shift for slow
+  motion. The animation now waits until its first frame is on screen before it starts, so a
+  slow first frame no longer uses up the shrinking step, and that step is a little longer.
+- Developer aid: `--duplicates <folder>` scans a folder and prints its possible duplicates.
+
 ## 2.23.0 (build 27) — 2026-12-04
 
 - **The Restricted Files rule is gone** from the Hide/Show menu and Settings. It hid files owned

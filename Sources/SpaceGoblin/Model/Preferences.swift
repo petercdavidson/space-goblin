@@ -92,6 +92,19 @@ struct HideRules: Codable, Equatable {
     var count: Int { [freeSpace, unaccounted, unscanned, hidden].filter { $0 }.count }
 }
 
+/// What the panel beside the map lists.
+enum ListMode: String, CaseIterable, Identifiable {
+    case items
+    case duplicates
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .items: "Items"
+        case .duplicates: "Possible Duplicates"
+        }
+    }
+}
+
 /// The map's spacing (Settings → Map Appearance → Spacing).
 enum SpacingPreset: String, CaseIterable, Identifiable {
     /// Room around and inside every box (the original look).
@@ -210,6 +223,8 @@ final class Preferences {
     var liveUpdates: LiveUpdates { didSet { defaults.set(liveUpdates.rawValue, forKey: "liveUpdates") } }
     /// The list of the current folder's items, beside the map.
     var showList: Bool { didSet { defaults.set(showList, forKey: "showList") } }
+    /// What the panel beside the map lists: the current folder's items or possible duplicates.
+    var listMode: ListMode { didSet { defaults.set(listMode.rawValue, forKey: "listMode") } }
     var animationSpeed: AnimationSpeed { didSet { defaults.set(animationSpeed.rawValue, forKey: "animationSpeed") } }
     // Hide defaults for new scans (Settings → Hide). Each scan keeps its own copy (`hideByScan`),
     // changed from the Hide menu, so changing these doesn't touch scans already open or saved.
@@ -259,6 +274,7 @@ final class Preferences {
         scanDisplay = ScanDisplay(rawValue: d.string(forKey: "scanDisplay") ?? "") ?? .liveMap
         liveUpdates = LiveUpdates(rawValue: d.string(forKey: "liveUpdates") ?? "") ?? .fast
         showList = d.bool(forKey: "showList")
+        listMode = ListMode(rawValue: d.string(forKey: "listMode") ?? "") ?? .items
         d.removeObject(forKey: "showHoverInfo")  // removed in 2.15: hover info is always on
         // Before 2.21 animation was just on or off.
         animationSpeed = AnimationSpeed(rawValue: d.string(forKey: "animationSpeed") ?? "")

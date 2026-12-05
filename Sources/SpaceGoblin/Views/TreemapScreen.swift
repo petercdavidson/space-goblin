@@ -50,7 +50,7 @@ struct TreemapScreen: View {
                 mapColumn
                 if prefs.showList {
                     ListResizeHandle(width: Bindable(prefs).listWidth)
-                    ItemList(model: model)
+                    SidePanel(model: model)
                         .frame(width: prefs.listWidth)
                         .background(Color(nsColor: .windowBackgroundColor))
                 }
@@ -358,11 +358,22 @@ struct IgnoreMenuItems: View {
     var body: some View {
         // Like layers in Adobe apps: an eye means it's shown, a slashed eye means it's hidden.
         // Click to switch. (Hiding takes something away, so it isn't shown as a check mark.)
+        // Each row shows what it comes to in grey on the right. Free Space, Unreadable & System
+        // Space and Still Scanning Space only happen on a disk scan, so a folder scan leaves
+        // them out. Still Scanning Space goes last, and is grey when no scan is running (it can
+        // still be switched, for the next time this location is scanned).
+        let _ = model.treeVersion
+        let a = model.hideAmounts()
+        let isDisk = model.session?.isVolume == true
         Section("Hide/Show") {
-            eye("Free Space", rule(\.freeSpace))
-            eye("Unreadable & System Space", rule(\.unaccounted))
-            eye("Still Scanning Space", rule(\.unscanned))
-            eye("Hidden Files", rule(\.hidden))
+            if isDisk {
+                eye("Free Space", rule(\.freeSpace), amount: a.freeSpace.map(Fmt.size))
+                eye("Unreadable & System Space", rule(\.unaccounted), amount: a.unaccounted.map(Fmt.size))
+            }
+            eye("Hidden Files", rule(\.hidden), amount: hiddenAmount(a))
+            if isDisk {
+                eye("Still Scanning Space", rule(\.unscanned), amount: a.unscanned.map(Fmt.size))
+            }
         }
         if let scan, !hiddenPaths.isEmpty {
             Section("Items You’ve Hidden in This Scan") {
@@ -384,11 +395,23 @@ struct IgnoreMenuItems: View {
         }
     }
 
-    /// A menu item with an eye when the thing is shown (`hidden` off) and a slashed eye when it's hidden.
-    private func eye(_ title: String, _ hidden: Binding<Bool>) -> some View {
+    /// Hidden Files: their size, or with Size By: Number of Files, how many.
+    private func hiddenAmount(_ a: WindowModel.HideAmounts) -> String {
+        if prefs.sizeBy == .items {
+            return a.hiddenFiles == 0 ? "None" : a.hiddenFiles == 1 ? "1 file" : "\(Fmt.count(a.hiddenFiles)) files"
+        }
+        return a.hiddenSize == 0 ? "None" : Fmt.size(a.hiddenSize)
+    }
+
+    /// A menu item with an eye when the thing is shown (`hidden` off) and a slashed eye when it's
+    /// hidden, and `amount` in grey on the right.
+    private func eye(_ title: String, _ hidden: Binding<Bool>, amount: String? = nil) -> some View {
         Button { hidden.wrappedValue.toggle() } label: {
             Label { Text(title) } icon: { Image(nsImage: hidden.wrappedValue ? EyeIcon.slashed : EyeIcon.eye) }
         }
+        // TreemapNSView.styleHideMenu turns the badge into grey text on the right, and greys
+        // out a dimmed row (a SwiftUI style doesn't reach the menu).
+        .badge(amount.map { Text($0) })
     }
 }
 

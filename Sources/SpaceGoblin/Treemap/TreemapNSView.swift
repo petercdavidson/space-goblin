@@ -15,7 +15,8 @@ final class TreemapNSView: NSView {
 
         /// The Hide/Show menu rows, by title.
         static func forMenuTitle(_ title: String) -> Highlight? {
-            switch title {
+            // Rows may carry their amount after a tab (see `styleHideMenu`).
+            switch title.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? title {
             case "Free Space": .freeSpace
             case "Unreadable & System Space": .unaccounted
             case "Still Scanning Space": .unscanned
@@ -240,6 +241,11 @@ final class TreemapNSView: NSView {
     /// During a live scan only finished items respond to clicks; a stopped scan's map is all usable.
     private func isActionable(_ item: TreemapItem) -> Bool { !isScanning || isSettled(item) }
 
+    /// Whether the map has a box of its own for `node` (it's in view and big enough to draw).
+    func hasBox(for node: FileNode) -> Bool {
+        items.contains { $0.node === node && $0.kind != .aggregate }
+    }
+
     private func updateSelectionIndex() {
         guard let selection else { selectionIndex = nil; return }
         selectionIndex = items.firstIndex { $0.node === selection && $0.kind != .aggregate }
@@ -361,17 +367,57 @@ final class TreemapNSView: NSView {
     /// While the window's Hide/Show menu is open, outlines what the row under the mouse is about.
     @objc private func menuDidBeginTracking(_ note: Notification) {
         guard let menu = note.object as? NSMenu, window?.isKeyWindow == true,
-              menu.items.contains(where: { $0.title == "Hidden Files" }),
-              menu.items.contains(where: { $0.title == "Free Space" }) else { return }
+              menu.items.contains(where: { Highlight.forMenuTitle($0.title) == .hidden }),
+              menu.items.contains(where: { $0.title == "Unhide All in This Scan" || $0.title == "Defaults for New Scans…" })
+        else { return }
+        styleHideMenu(menu)
+        DispatchQueue.main.async { [weak self, weak menu] in
+            if let self, let menu { self.styleHideMenu(menu) }
+        }
         menuWatch?.invalidate()
         // NSMenu has no notice for the highlighted row, so look a few times a second.
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self, weak menu] _ in
             MainActor.assumeIsolated {
-                self?.highlight = menu?.highlightedItem.flatMap { Highlight.forMenuTitle($0.title) }
+                guard let self, let menu else { return }
+                // SwiftUI puts its badges back whenever it updates the menu.
+                if menu.items.contains(where: { $0.badge != nil }) { self.styleHideMenu(menu) }
+                self.highlight = menu.highlightedItem.flatMap { Highlight.forMenuTitle($0.title) }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         menuWatch = timer
+    }
+
+    /// SwiftUI hands each row's amount over as a badge, which macOS draws as a pill. Show it
+    /// as plain grey text lined up on the right instead, and grey out Still Scanning Space
+    /// when no scan is running.
+    private func styleHideMenu(_ menu: NSMenu) {
+        let font = NSFont.menuFont(ofSize: 0)
+        // Rows already done have their amount after a tab; leave them as they are.
+        let rows = menu.items.filter {
+            $0.badge != nil || (Highlight.forMenuTitle($0.title) != nil && !$0.title.contains("\t"))
+        }
+        guard !rows.isEmpty else { return }
+        func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: font]).width }
+        func plain(_ item: NSMenuItem) -> String { item.title.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? item.title }
+        let tab = rows.map { width(plain($0)) + 28 + width($0.badge?.stringValue ?? "") }.max() ?? 0
+        let para = NSMutableParagraphStyle()
+        para.tabStops = [NSTextTab(textAlignment: .right, location: ceil(tab))]
+        for item in rows {
+            let title = plain(item)
+            let dim = title == "Still Scanning Space" && !isScanning
+            let text = NSMutableAttributedString(string: title, attributes: [
+                .font: font, .paragraphStyle: para,
+                .foregroundColor: dim ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            ])
+            if let amount = item.badge?.stringValue {
+                text.append(NSAttributedString(string: "\t" + amount, attributes: [
+                    .font: font, .paragraphStyle: para, .foregroundColor: NSColor.secondaryLabelColor,
+                ]))
+                item.badge = nil
+            }
+            item.attributedTitle = text
+        }
     }
 
     @objc private func menuDidEndTracking(_ note: Notification) {
@@ -461,7 +507,7 @@ final class TreemapNSView: NSView {
                 ?? buildMorph(oldItems: oldItems, oldImage: oldImage, newImage: newImage, deep: false),
               m.changed else { return }
         let speed = self.speed
-        let removeTime = m.removed ? 0.2 * speed : 0
+        let removeTime = m.removed ? 0.25 * speed : 0
         let moveTime = 0.3 * speed
         let addTime = m.added ? 0.2 * speed : 0
         var t = Transition(start: CACurrentMediaTime(), duration: removeTime + moveTime + addTime, kind: .morph,
@@ -493,7 +539,10 @@ final class TreemapNSView: NSView {
         container.frame = bounds
         container.masksToBounds = true
         container.isGeometryFlipped = host.contentsAreFlipped() == false
-        let now = CACurrentMediaTime()
+        // The animations are timed from `base` in the container's own time. The container waits,
+        // paused at the start, until its pictures are on screen (see below), so a slow first
+        // frame doesn't eat into the first step: boxes that go away only get a moment.
+        let base: CFTimeInterval = 1
         let removeTime = tr.removeTime, moveTime = tr.moveTime
         let addTime = tr.duration - removeTime - moveTime
         let curve = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
@@ -502,7 +551,7 @@ final class TreemapNSView: NSView {
             let a = CABasicAnimation(keyPath: path)
             a.fromValue = from
             a.toValue = to
-            a.beginTime = now + start
+            a.beginTime = base + start
             a.duration = d
             a.timingFunction = curve
             a.fillMode = .backwards  // hold the start value until it begins
@@ -565,20 +614,32 @@ final class TreemapNSView: NSView {
             case (nil, nil): break
             }
         }
+        container.speed = 0
+        container.timeOffset = base
         // Developer aid: SG_DEMO_FREEZE=<0…1> holds every morph at that point, to look at it.
-        if let f = Double(ProcessInfo.processInfo.environment["SG_DEMO_FREEZE"] ?? "") {
-            container.speed = 0
-            container.timeOffset = now + f * tr.duration
-        }
+        let freeze = Double(ProcessInfo.processInfo.environment["SG_DEMO_FREEZE"] ?? "")
+        if let f = freeze { container.timeOffset = base + f * tr.duration }
         host.addSublayer(container)
         CATransaction.commit()
         morphLayer = container
-        // When it's over, the view draws the new map again.
-        DispatchQueue.main.asyncAfter(deadline: .now() + tr.duration) { [weak self, weak container] in
-            guard let self, let container, self.morphLayer === container, container.speed != 0 else { return }
-            self.cancelMorph()
-            self.needsDisplay = true
-            self.refreshHover()
+        guard freeze == nil else { return }
+        // Start once the paused first frame has been shown (a couple of screen refreshes), so
+        // the time it takes to put all the pictures on screen isn't taken out of the animation.
+        FrameWaiter.afterFrames(2, in: self) { [weak self, weak container, weak host] in
+            guard let self, let container, let host, self.morphLayer === container else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            container.beginTime = host.convertTime(CACurrentMediaTime(), from: nil)
+            container.timeOffset = base
+            container.speed = 1
+            CATransaction.commit()
+            // When it's over, the view draws the new map again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + tr.duration) { [weak self, weak container] in
+                guard let self, let container, self.morphLayer === container else { return }
+                self.cancelMorph()
+                self.needsDisplay = true
+                self.refreshHover()
+            }
         }
     }
 
@@ -1049,5 +1110,36 @@ extension TreemapNSView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
             return true
         }
         return false
+    }
+}
+
+/// Runs something after the screen has refreshed a few times (for starting an animation once
+/// its first frame is up).
+@MainActor
+private final class FrameWaiter: NSObject {
+    private var remaining: Int
+    private let action: () -> Void
+    private var link: CADisplayLink?
+    private static var live: Set<FrameWaiter> = []
+
+    private init(_ frames: Int, _ action: @escaping () -> Void) {
+        remaining = frames
+        self.action = action
+    }
+
+    static func afterFrames(_ frames: Int, in view: NSView, _ action: @escaping () -> Void) {
+        let w = FrameWaiter(frames, action)
+        let link = view.displayLink(target: w, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        w.link = link
+        live.insert(w)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        remaining -= 1
+        guard remaining <= 0 else { return }
+        link.invalidate()
+        Self.live.remove(self)
+        action()
     }
 }

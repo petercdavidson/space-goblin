@@ -358,6 +358,7 @@ final class WindowModel {
         }
         adjust(from: parent, size: new.size - old.size, files: new.fileCount - old.fileCount)
         if wasPartial { session?.didReadFully(new) }
+        session?.contentDidChange()
         if let fp = focusPath, focus?.isSelfOrDescendant(of: old) == true {
             focus = root?.descendant(atPath: fp) ?? new
         }
@@ -373,6 +374,94 @@ final class WindowModel {
             c.fileCount += files
             n = c.parent
         }
+    }
+
+    // MARK: - Possible duplicates
+
+    @ObservationIgnored private var duplicatesCache: (key: ObjectIdentifier, version: Int, groups: [DuplicateGroup])?
+    @ObservationIgnored private var scopedDuplicatesCache: (key: ObjectIdentifier, version: Int, groups: [DuplicateGroup])?
+
+    /// The possible duplicates in the folder shown on the map (see `Duplicates`), leaving out
+    /// anything hidden. Nil while a scan is running, since the tree keeps changing until it's
+    /// done. The whole scan is searched once per change to what's in it (not when something
+    /// is hidden or shown), then narrowed down to the folder.
+    func duplicates() -> [DuplicateGroup]? {
+        guard let s = session, !s.isScanning, let focus else { return nil }
+        let rootKey = ObjectIdentifier(s.root)
+        let all: [DuplicateGroup]
+        if let c = duplicatesCache, c.key == rootKey, c.version == s.contentVersion {
+            all = c.groups
+        } else {
+            all = Duplicates.find(in: s.root)
+            duplicatesCache = (rootKey, s.contentVersion, all)
+            scopedDuplicatesCache = nil
+        }
+        let key = ObjectIdentifier(focus)
+        if let c = scopedDuplicatesCache, c.key == key, c.version == treeVersion { return c.groups }
+        let groups = Duplicates.groups(all, in: focus)
+        scopedDuplicatesCache = (key, treeVersion, groups)
+        return groups
+    }
+
+    /// Shows a copy from the duplicates list on the map by selecting it. If it's too small to
+    /// have a box where the map is, the map zooms to its folder first.
+    func showOnMap(_ node: FileNode) {
+        guard isInteractive, let parent = node.parent else { return }
+        let inView = focus.map { node.isDescendant(of: $0) } ?? false
+        if !(inView && treemapView?.hasBox(for: node) == true) && parent !== focus { navigate(to: parent) }
+        selection = node
+    }
+
+    // MARK: - Hide/Show menu amounts
+
+    @ObservationIgnored private var hiddenFilesCache: (key: ObjectIdentifier, version: Int, size: Int64, files: Int)?
+
+    /// What each of the Hide/Show menu's kinds of thing comes to in this scan, whether it's
+    /// hidden or shown: Free Space, Unreadable & System Space and Still Scanning Space in bytes,
+    /// and Hidden Files in bytes and files. Nil where there's none of it.
+    struct HideAmounts {
+        var freeSpace: Int64?
+        var unaccounted: Int64?
+        var unscanned: Int64?
+        var hiddenSize: Int64 = 0
+        var hiddenFiles = 0
+    }
+
+    func hideAmounts() -> HideAmounts {
+        var a = HideAmounts()
+        guard let s = session else { return a }
+        let root = s.root
+        for c in root.children {
+            if c.kind == .freeSpace { a.freeSpace = c.size }
+            if c.kind == .unaccounted { a.unaccounted = c.size }
+        }
+        if s.isPartial, let est = s.estimate {
+            let read = root.children.reduce(Int64(0)) { $0 + ($1.isPseudo ? 0 : $1.size) }
+            a.unscanned = max(0, est - read)
+        }
+        let key = ObjectIdentifier(root)
+        if let c = hiddenFilesCache, c.key == key, c.version == treeVersion {
+            a.hiddenSize = c.size
+            a.hiddenFiles = c.files
+        } else {
+            // The topmost hidden items (a hidden folder holds everything inside it).
+            var size: Int64 = 0, files = 0
+            func walk(_ n: FileNode) {
+                for c in n.children where !c.isPseudo {
+                    if c.flags.contains(.hidden) {
+                        size += c.size
+                        files += c.fileCount
+                    } else if c.kind == .directory {
+                        walk(c)
+                    }
+                }
+            }
+            walk(root)
+            hiddenFilesCache = (key, treeVersion, size, files)
+            a.hiddenSize = size
+            a.hiddenFiles = files
+        }
+        return a
     }
 
     // MARK: - Legend

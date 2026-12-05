@@ -19,11 +19,11 @@ enum ScanArchive {
     /// 3 added files' online-only size (older files are read as having none).
     private static let formatVersion: UInt8 = 3
 
-    /// Off for the developer flags (--selftest, --bench, --snapshot), so they start clean and
+    /// Off for the developer flags (--selftest, --bench, --duplicates, --snapshot), so they start clean and
     /// leave the saved scans alone.
     static let enabled: Bool = {
         let args = CommandLine.arguments
-        return !["--selftest", "--bench", "--snapshot", "--snapshot-strip"].contains { args.contains($0) }
+        return !["--selftest", "--bench", "--duplicates", "--snapshot", "--snapshot-strip"].contains { args.contains($0) }
     }()
 
     static var directory: URL {

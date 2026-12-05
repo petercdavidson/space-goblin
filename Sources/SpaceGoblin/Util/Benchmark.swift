@@ -36,6 +36,31 @@ enum Benchmark {
     }
 }
 
+extension Benchmark {
+    /// Scans a folder, then prints its possible duplicates and how long finding them took.
+    static func duplicates(path: String) -> Never {
+        let scanner = Scanner(path: path, filter: FilterOptions())
+        let sem = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: ScanResult?
+        Task.detached {
+            result = await scanner.scan()
+            sem.signal()
+        }
+        sem.wait()
+        guard let r = result else { print("scan failed"); exit(1) }
+        r.root.applyFilters(FilterOptions())
+        let t0 = Date()
+        let groups = Duplicates.find(in: r.root)
+        print(String(format: "%d files scanned, %d groups found in %.0f ms", r.fileCount, groups.count,
+                     Date().timeIntervalSince(t0) * 1000))
+        for g in groups.prefix(40) {
+            print("\(g.isFolder ? "folder" : "file  ") \(g.name)  ×\(g.members.count)  extra \(g.extra)")
+            for m in g.members { print("    \(m.path)") }
+        }
+        exit(0)
+    }
+}
+
 /// `SpaceGoblin --snapshot <folder> <out.png> [--scanning]`: renders the treemap of a folder to a
 /// PNG offscreen (as it looks mid-scan with `--scanning`), for checking visuals without the UI.
 /// `--snapshot-strip <folder> <out.png> <width>` renders the live-scan progress strip instead.

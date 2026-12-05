@@ -28,6 +28,10 @@ final class ScanSession: Identifiable {
     private(set) var progress = ScanProgress()
     /// Bumped whenever the tree's sizes, order, or filtering change.
     private(set) var treeVersion = 0
+    /// Bumped whenever what's in the tree changes (not just what's hidden): more of it read,
+    /// or a folder rescanned.
+    @ObservationIgnored private(set) var contentVersion = 0
+    func contentDidChange() { contentVersion += 1 }
     private(set) var result: ScanResult?
     /// Stopped scans: how many folders haven't been read yet.
     private(set) var unreadFolderCount = 0
@@ -243,6 +247,7 @@ final class ScanSession: Identifiable {
         guard !reads.isEmpty else { return }
         let t0 = CFAbsoluteTimeGetCurrent()
         for r in reads { apply(r) }
+        contentVersion += 1
         applyCurrentFilters()
         if ProcessInfo.processInfo.environment["SG_TRACE"] != nil {
             print(String(format: "refresh: %d reads in %.1fms", reads.count, (CFAbsoluteTimeGetCurrent() - t0) * 1000))
