@@ -15,8 +15,7 @@ final class TreemapNSView: NSView {
 
         /// The Hide/Show menu rows, by title.
         static func forMenuTitle(_ title: String) -> Highlight? {
-            // Rows may carry their amount after a tab (see `styleHideMenu`).
-            switch title.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? title {
+            switch title {
             case "Free Space": .freeSpace
             case "Unreadable & System Space": .unaccounted
             case "Still Scanning Space": .unscanned
@@ -370,17 +369,14 @@ final class TreemapNSView: NSView {
               menu.items.contains(where: { Highlight.forMenuTitle($0.title) == .hidden }),
               menu.items.contains(where: { $0.title == "Unhide All in This Scan" || $0.title == "Defaults for New Scans…" })
         else { return }
-        styleHideMenu(menu)
-        DispatchQueue.main.async { [weak self, weak menu] in
-            if let self, let menu { self.styleHideMenu(menu) }
-        }
+        dimStillScanning(in: menu)
         menuWatch?.invalidate()
         // NSMenu has no notice for the highlighted row, so look a few times a second.
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self, weak menu] _ in
             MainActor.assumeIsolated {
                 guard let self, let menu else { return }
-                // SwiftUI puts its badges back whenever it updates the menu.
-                if menu.items.contains(where: { $0.badge != nil }) { self.styleHideMenu(menu) }
+                // SwiftUI resets the rows whenever it updates the menu.
+                self.dimStillScanning(in: menu)
                 self.highlight = menu.highlightedItem.flatMap { Highlight.forMenuTitle($0.title) }
             }
         }
@@ -388,36 +384,16 @@ final class TreemapNSView: NSView {
         menuWatch = timer
     }
 
-    /// SwiftUI hands each row's amount over as a badge, which macOS draws as a pill. Show it
-    /// as plain grey text lined up on the right instead, and grey out Still Scanning Space
-    /// when no scan is running.
-    private func styleHideMenu(_ menu: NSMenu) {
-        let font = NSFont.menuFont(ofSize: 0)
-        // Rows already done have their amount after a tab; leave them as they are.
-        let rows = menu.items.filter {
-            $0.badge != nil || (Highlight.forMenuTitle($0.title) != nil && !$0.title.contains("\t"))
-        }
-        guard !rows.isEmpty else { return }
-        func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: font]).width }
-        func plain(_ item: NSMenuItem) -> String { item.title.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? item.title }
-        let tab = rows.map { width(plain($0)) + 28 + width($0.badge?.stringValue ?? "") }.max() ?? 0
-        let para = NSMutableParagraphStyle()
-        para.tabStops = [NSTextTab(textAlignment: .right, location: ceil(tab))]
-        for item in rows {
-            let title = plain(item)
-            let dim = title == "Still Scanning Space" && !isScanning
-            let text = NSMutableAttributedString(string: title, attributes: [
-                .font: font, .paragraphStyle: para,
-                .foregroundColor: dim ? NSColor.secondaryLabelColor : NSColor.labelColor,
-            ])
-            if let amount = item.badge?.stringValue {
-                text.append(NSAttributedString(string: "\t" + amount, attributes: [
-                    .font: font, .paragraphStyle: para, .foregroundColor: NSColor.secondaryLabelColor,
-                ]))
-                item.badge = nil
-            }
-            item.attributedTitle = text
-        }
+    /// Greys out Still Scanning Space when no scan is running (a SwiftUI style doesn't reach
+    /// the menu). It can still be clicked. Each row's amount stays as SwiftUI's badge.
+    private func dimStillScanning(in menu: NSMenu) {
+        guard let item = menu.items.first(where: { Highlight.forMenuTitle($0.title) == .unscanned }) else { return }
+        let dim = !isScanning
+        let isDim = item.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .secondaryLabelColor
+        guard dim != isDim else { return }
+        item.attributedTitle = dim ? NSAttributedString(string: item.title, attributes: [
+            .font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor,
+        ]) : nil
     }
 
     @objc private func menuDidEndTracking(_ note: Notification) {

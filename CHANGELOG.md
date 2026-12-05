@@ -7,6 +7,13 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.24.1 (build 29) — 2026-12-04
+
+- **Hide/Show menu sizes are rounded badges** on the right (macOS's own style), instead of
+  plain grey text.
+- **Still Scanning Space is gone from the menu once a scan is complete.** On a stopped scan it's
+  still there, grey, and can still be switched.
+
 ## 2.24.0 (build 28) — 2026-12-04
 
 - **Possible Duplicates**: the list beside the map has a second tab (or Navigate → Show Possible

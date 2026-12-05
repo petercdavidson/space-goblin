@@ -87,9 +87,9 @@ the app from Dropbox don't need the certificate.
 - **Options (gear) menu**: color by Folder or by File Type (with a legend of totals per type),
   hover info on/off, animation on/off, live map updates (Fast/Calm), Show List, Rescan, Show in Finder.
 - **Hide/Show menu**: hide Free Space, Unreadable & System Space, Hidden Files, or Still
-  Scanning Space, each with its size in grey (Hidden Files: its file count with Size By: Number
-  of Files). The disk-only rows are left out on a folder scan, and Still Scanning Space is grey
-  when no scan is running. Items you hide via right-click are listed there and can be
+  Scanning Space, each with its size in a badge (Hidden Files: its file count with Size By:
+  Number of Files). The disk-only rows are left out on a folder scan, and Still Scanning Space
+  only shows while some of the disk is unread (grey on a stopped scan). Items you hide via right-click are listed there and can be
   unhidden one at a time or with Unhide All. Hidden items are left out of the map and its
   totals and aren't read by later scans. Settings persist and are also in Settings (⌘,).
 

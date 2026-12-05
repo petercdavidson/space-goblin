@@ -360,8 +360,8 @@ struct IgnoreMenuItems: View {
         // Click to switch. (Hiding takes something away, so it isn't shown as a check mark.)
         // Each row shows what it comes to in grey on the right. Free Space, Unreadable & System
         // Space and Still Scanning Space only happen on a disk scan, so a folder scan leaves
-        // them out. Still Scanning Space goes last, and is grey when no scan is running (it can
-        // still be switched, for the next time this location is scanned).
+        // them out. Still Scanning Space goes last and is gone once the scan is complete; on a
+        // stopped scan it's grey (it can still be switched).
         let _ = model.treeVersion
         let a = model.hideAmounts()
         let isDisk = model.session?.isVolume == true
@@ -371,7 +371,8 @@ struct IgnoreMenuItems: View {
                 eye("Unreadable & System Space", rule(\.unaccounted), amount: a.unaccounted.map(Fmt.size))
             }
             eye("Hidden Files", rule(\.hidden), amount: hiddenAmount(a))
-            if isDisk {
+            // Only while some of the disk is still unread: a running or stopped scan.
+            if isDisk, model.session?.isPartial == true {
                 eye("Still Scanning Space", rule(\.unscanned), amount: a.unscanned.map(Fmt.size))
             }
         }
@@ -409,8 +410,8 @@ struct IgnoreMenuItems: View {
         Button { hidden.wrappedValue.toggle() } label: {
             Label { Text(title) } icon: { Image(nsImage: hidden.wrappedValue ? EyeIcon.slashed : EyeIcon.eye) }
         }
-        // TreemapNSView.styleHideMenu turns the badge into grey text on the right, and greys
-        // out a dimmed row (a SwiftUI style doesn't reach the menu).
+        // macOS draws the badge as a rounded label on the right. (TreemapNSView greys out
+        // Still Scanning Space when no scan is running.)
         .badge(amount.map { Text($0) })
     }
 }
