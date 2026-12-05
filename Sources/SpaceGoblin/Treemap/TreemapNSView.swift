@@ -81,16 +81,19 @@ final class TreemapNSView: NSView {
         let to: CGRect?
         let oldSlice: CGImage?
         let newSlice: CGImage?
-        /// A moving folder's boxes inside it that go away (`from` coordinates) or appear (`to`
-        /// coordinates). Its pictures have them painted over with `maskColor` (the inside of the
-        /// folder), so they leave a blank space while going, and there's room ready for them to
-        /// appear in.
+        /// The boxes inside a folder that have pieces of their own, where they were (`from`
+        /// coordinates) and where they go (`to` coordinates). The folder's pictures have them
+        /// painted over with `maskColor` (the inside of the folder), so each box shows only
+        /// once, a box that goes leaves a blank space, and there's room ready for one to appear.
         var oldMasks: [CGRect] = []
         var newMasks: [CGRect] = []
         var maskColor = Palette.background
     }
 
     private var transition: Transition?
+    /// For `Snapshot.morphBench`: the boxes on the map now, and the pieces of the running morph.
+    var debugItems: [TreemapItem] { items }
+    var debugMorphPieces: Int? { transition?.kind == .morph ? transition?.pieces.count : nil }
     /// What the Hide/Show menu row under the mouse is about.
     private var highlight: Highlight? {
         didSet { if highlight != oldValue { highlightRects = nil; needsDisplay = true } }
@@ -182,6 +185,7 @@ final class TreemapNSView: NSView {
 
     private func rebuild() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        cancelMorph()
         guard let root, bounds.width > 4, bounds.height > 4 else {
             items = []
             image = nil
@@ -432,6 +436,7 @@ final class TreemapNSView: NSView {
     /// How much longer than standard this animation runs: the speed setting, and Shift for slow motion.
     private var speed: Double {
         animationFactor * (NSEvent.modifierFlags.contains(.shift) ? Self.slowMotion : 1)
+            * (Double(ProcessInfo.processInfo.environment["SG_DEMO_MORPH"] ?? "") ?? 1)
     }
 
     /// Settings that hide, show or regroup boxes, as opposed to ones dragged on a slider.
@@ -440,25 +445,180 @@ final class TreemapNSView: NSView {
             || a.combineChains != b.combineChains || a.folderNameDepth != b.folderNameDepth
     }
 
-    /// Morphs the top two levels of boxes from `oldItems` to the current layout, in up to three
-    /// steps so it's easy to follow: boxes that went away go first, leaving a blank space; then
-    /// the rest move to their new places, leaving room for anything new; then new boxes appear.
+    /// Most pieces a morph cuts the map into. Past this, it falls back to the top two levels
+    /// (and past that, no animation), so a big change never makes drawing slow.
+    private static let morphPieceBudget = 2500
+
+    /// Morphs the map from `oldItems` to the current layout, in up to three steps so it's easy
+    /// to follow: boxes that went away go first, leaving a blank space; then the rest move to
+    /// their new places, leaving room for anything new; then new boxes appear.
+    ///
+    /// The map is cut into pieces, each a box's picture that slides from its old place to its
+    /// new one. Every box that comes or goes, at any depth, gets a piece, and so does every box
+    /// beside it and around it on the way up to the top, so all of them can move. Elsewhere a
+    /// box's contents ride along inside its picture. Tiny boxes also count, but there's a budget.
     private func startMorph(oldItems: [TreemapItem], oldImage: CGImage, newImage: CGImage) {
+        // Every level first; if that's too many pieces, the top two levels (big boxes only).
+        guard let m = buildMorph(oldItems: oldItems, oldImage: oldImage, newImage: newImage, deep: true)
+                ?? buildMorph(oldItems: oldItems, oldImage: oldImage, newImage: newImage, deep: false),
+              m.changed else { return }
+        let speed = self.speed
+        let removeTime = m.removed ? 0.2 * speed : 0
+        let moveTime = 0.3 * speed
+        let addTime = m.added ? 0.2 * speed : 0
+        var t = Transition(start: CACurrentMediaTime(), duration: removeTime + moveTime + addTime, kind: .morph,
+                           removeTime: removeTime, moveTime: moveTime, oldImage: oldImage, newImage: newImage)
+        t.pieces = m.pieces
+        transition = t
+        animateMorph(t)
+        needsDisplay = true
+        if ProcessInfo.processInfo.environment["SG_TRACE"] != nil {
+            print("morph: \(m.pieces.count) pieces (\(m.deep ? "every level" : "top two levels"))")
+        }
+    }
+
+    /// The layers of the running morph, over the view.
+    private var morphLayer: CALayer?
+
+    private func cancelMorph() {
+        morphLayer?.removeFromSuperlayer()
+        morphLayer = nil
+        if transition?.kind == .morph { transition = nil }
+    }
+
+    /// Plays a morph with Core Animation: each piece is a layer, so the graphics hardware moves
+    /// them and nothing is redrawn while it runs, however many pieces there are.
+    private func animateMorph(_ tr: Transition) {
+        guard let host = layer else { transition = nil; return }
+        morphLayer?.removeFromSuperlayer()
+        let container = CALayer()
+        container.frame = bounds
+        container.masksToBounds = true
+        container.isGeometryFlipped = host.contentsAreFlipped() == false
+        let now = CACurrentMediaTime()
+        let removeTime = tr.removeTime, moveTime = tr.moveTime
+        let addTime = tr.duration - removeTime - moveTime
+        let curve = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
+        func animate(_ l: CALayer, _ path: String, from: Any, to: Any, at start: CFTimeInterval, for d: CFTimeInterval) {
+            guard d > 0 else { return }
+            let a = CABasicAnimation(keyPath: path)
+            a.fromValue = from
+            a.toValue = to
+            a.beginTime = now + start
+            a.duration = d
+            a.timingFunction = curve
+            a.fillMode = .backwards  // hold the start value until it begins
+            l.add(a, forKey: path)
+        }
+        func image(_ img: CGImage?, size: CGSize, masks: [CGRect], from base: CGRect, color: RGB) -> CALayer {
+            let l = CALayer()
+            l.frame = CGRect(origin: .zero, size: size)
+            l.contents = img
+            l.contentsScale = layoutScale
+            l.contentsGravity = .resize
+            for m in masks {
+                let ml = CALayer()
+                ml.frame = mapRect(m, from: base, to: l.frame)
+                ml.backgroundColor = color.cg()
+                l.addSublayer(ml)
+            }
+            return l
+        }
+        /// Scales and moves a layer whose frame is `to` so it covers `r` instead.
+        func covering(_ r: CGRect, from to: CGRect) -> CATransform3D {
+            let sx = max(r.width, 0.01) / to.width, sy = max(r.height, 0.01) / to.height
+            return CATransform3DConcat(CATransform3DMakeScale(sx, sy, 1),
+                                       CATransform3DMakeTranslation(r.midX - to.midX, r.midY - to.midY, 0))
+        }
+        func point(_ r: CGRect) -> CGRect { CGRect(x: r.midX, y: r.midY, width: 0, height: 0) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for p in tr.pieces {
+            switch (p.from, p.to) {
+            case let (from?, to?):
+                // Holds still while boxes go away, then slides from its old place to its new one,
+                // its old picture fading into its new one.
+                let piece = CALayer()
+                piece.frame = to
+                piece.addSublayer(image(p.newSlice, size: to.size, masks: p.newMasks, from: to, color: p.maskColor))
+                let old = image(p.oldSlice, size: to.size, masks: p.oldMasks, from: from, color: p.maskColor)
+                old.opacity = 0
+                piece.addSublayer(old)
+                animate(old, "opacity", from: 1, to: 0, at: removeTime, for: moveTime)
+                if from != to {
+                    animate(piece, "transform", from: covering(from, from: to), to: CATransform3DIdentity, at: removeTime, for: moveTime)
+                }
+                container.addSublayer(piece)
+            case let (nil, to?):
+                // Grows in once everything has made room.
+                let piece = image(p.newSlice, size: to.size, masks: [], from: to, color: p.maskColor)
+                piece.frame = to
+                animate(piece, "opacity", from: 0, to: 1, at: removeTime + moveTime, for: addTime)
+                animate(piece, "transform", from: covering(point(to), from: to), to: CATransform3DIdentity, at: removeTime + moveTime, for: addTime)
+                container.addSublayer(piece)
+            case let (from?, nil):
+                // Shrinks away first.
+                let piece = image(p.oldSlice, size: from.size, masks: [], from: from, color: p.maskColor)
+                piece.frame = from
+                piece.opacity = 0
+                animate(piece, "opacity", from: 1, to: 0, at: 0, for: removeTime)
+                animate(piece, "transform", from: CATransform3DIdentity, to: covering(point(from), from: from), at: 0, for: removeTime)
+                container.addSublayer(piece)
+            case (nil, nil): break
+            }
+        }
+        // Developer aid: SG_DEMO_FREEZE=<0…1> holds every morph at that point, to look at it.
+        if let f = Double(ProcessInfo.processInfo.environment["SG_DEMO_FREEZE"] ?? "") {
+            container.speed = 0
+            container.timeOffset = now + f * tr.duration
+        }
+        host.addSublayer(container)
+        CATransaction.commit()
+        morphLayer = container
+        // When it's over, the view draws the new map again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + tr.duration) { [weak self, weak container] in
+            guard let self, let container, self.morphLayer === container, container.speed != 0 else { return }
+            self.cancelMorph()
+            self.needsDisplay = true
+            self.refreshHover()
+        }
+    }
+
+    private struct Morph {
+        var pieces: [MorphPiece] = []
+        var changed = false, removed = false, added = false
+        var deep = true
+    }
+
+    /// The pieces for a morph (see `startMorph`). `deep` false: only the top two levels, and
+    /// only big boxes on the second. Nil if that would be more than the budget.
+    private func buildMorph(oldItems: [TreemapItem], oldImage: CGImage, newImage: CGImage, deep: Bool) -> Morph? {
         struct Key: Hashable { let node: ObjectIdentifier; let kind: TreemapItem.Kind }
         func key(_ it: TreemapItem) -> Key { Key(node: ObjectIdentifier(it.node), kind: it.kind) }
-        // Deeper boxes ride along inside their parents' pictures; tiny ones aren't worth a piece.
-        func eligible(_ it: TreemapItem) -> Bool { it.depth == 0 || (it.depth == 1 && it.rect.width * it.rect.height >= 400) }
-        let olds = oldItems.filter(eligible)
-        let news = items.filter(eligible)
-        guard olds.count + news.count < 1500 else { return }
-        var oldByKey: [Key: TreemapItem] = [:]
-        for it in olds { oldByKey[key(it)] = it }
-        let newKeys = Set(news.map(key))
-        // Top-level boxes in both layouts: a box inside one of them that comes or goes gets a
-        // piece of its own and a blank space in the folder's pictures. Inside a folder that
-        // itself comes or goes, it just rides along in the folder's picture.
-        let movingTop = Set(news.filter { $0.depth == 0 && oldByKey[key($0)] != nil }.map(key))
-        var changed = false, removed = false, added = false
+        var oldIndex: [Key: Int] = [:]
+        for (i, it) in oldItems.enumerated() { oldIndex[key(it)] = i }
+        var newIndex: [Key: Int] = [:]
+        for (i, it) in items.enumerated() { newIndex[key(it)] = i }
+        func big(_ it: TreemapItem) -> Bool { it.rect.width * it.rect.height >= 400 }
+
+        // Boxes that come or go whose folder stays (inside a folder that also comes or goes,
+        // a box just rides along in its picture). Their folders, and those folders' folders up
+        // to the top, are "opened up": everything directly inside them gets a piece.
+        var opened = Set<Key>()
+        func openUp(from parent: Int, in list: [TreemapItem]) {
+            var p = parent
+            while p >= 0, opened.insert(key(list[p])).inserted { p = list[p].parent }
+        }
+        func comesOrGoes(_ it: TreemapItem, in list: [TreemapItem], other: [Key: Int]) -> Bool {
+            other[key(it)] == nil && (it.parent < 0 || other[key(list[it.parent])] != nil)
+        }
+        let added = items.indices.filter { comesOrGoes(items[$0], in: items, other: oldIndex) }
+        let removed = oldItems.indices.filter { comesOrGoes(oldItems[$0], in: oldItems, other: newIndex) }
+        if deep {
+            for i in added { openUp(from: items[i].parent, in: items) }
+            for i in removed { openUp(from: oldItems[i].parent, in: oldItems) }
+        }
+
         func slice(_ img: CGImage, _ r: CGRect) -> CGImage? {
             let s = layoutScale
             return img.cropping(to: CGRect(x: r.minX * s, y: r.minY * s, width: r.width * s, height: r.height * s).integral)
@@ -467,51 +627,71 @@ final class TreemapNSView: NSView {
             let fill = Palette.directoryFill(colorIndex: parent.colorIndex, depth: parent.depth, mode: colorMode)
             return style.nestedPadding >= 1 && parent.expanded ? fill.mix(.black, 0.12) : fill
         }
-        var pieces: [MorphPiece] = []
-        var topIndex: [Key: Int] = [:]
-        for depth in 0...1 {
-            for it in news where it.depth == depth {
-                let old = oldByKey[key(it)]
-                if old?.rect != it.rect { changed = true }
-                if old == nil {
-                    // New inside a folder that's also new: it comes with the folder.
-                    if depth == 1, it.parent >= 0, !movingTop.contains(key(items[it.parent])) { continue }
-                    added = true
-                    if depth == 1, let pi = topIndex[key(items[it.parent])] {
-                        pieces[pi].newMasks.append(it.rect)
-                        pieces[pi].maskColor = inside(items[it.parent])
-                    }
-                }
-                if depth == 0 { topIndex[key(it)] = pieces.count }
-                pieces.append(MorphPiece(from: old?.rect, to: it.rect, oldSlice: old.flatMap { slice(oldImage, $0.rect) },
-                                         newSlice: slice(newImage, it.rect)))
+
+        // Which boxes get a piece: the top level; everything inside an opened-up folder; and,
+        // as before, big boxes on the second level (they move when their folder resizes).
+        // A box only gets one if its folder has one, which holds since folders come first.
+        var isPiece = [Bool](repeating: false, count: items.count)
+        var budget = Self.morphPieceBudget
+        for (i, it) in items.enumerated() {
+            let wanted: Bool
+            if it.parent < 0 {
+                wanted = true
+            } else if !isPiece[it.parent] {
+                wanted = false
+            } else if opened.contains(key(items[it.parent])) {
+                wanted = true
+            } else {
+                // Not inside a folder that came along with it (that rides in the folder's picture).
+                wanted = it.depth == 1 && big(it) && oldIndex[key(items[it.parent])] != nil
             }
-            // Boxes that went away go on top, so they're seen shrinking away.
-            for it in olds where it.depth == depth && !newKeys.contains(key(it)) {
-                changed = true
-                if depth == 1, it.parent >= 0 {
-                    let parent = oldItems[it.parent]
-                    guard movingTop.contains(key(parent)) else { continue }
-                    if let pi = topIndex[key(parent)] {
-                        pieces[pi].oldMasks.append(it.rect)
-                        pieces[pi].maskColor = inside(parent)
-                    }
-                }
-                removed = true
-                pieces.append(MorphPiece(from: it.rect, to: nil, oldSlice: slice(oldImage, it.rect), newSlice: nil))
-            }
+            guard wanted else { continue }
+            isPiece[i] = true
+            budget -= 1
+            if budget < 0 { return nil }
         }
-        guard changed else { return }
-        let speed = self.speed
-        let removeTime = removed ? 0.2 * speed : 0
-        let moveTime = 0.3 * speed
-        let addTime = added ? 0.2 * speed : 0
-        var t = Transition(start: CACurrentMediaTime(), duration: removeTime + moveTime + addTime, kind: .morph,
-                           removeTime: removeTime, moveTime: moveTime, oldImage: oldImage, newImage: newImage)
-        t.pieces = pieces
-        transition = t
-        startDisplayLink()
-        needsDisplay = true
+        let goneCount = removed.filter { i in
+            let p = oldItems[i].parent
+            return p < 0 || newIndex[key(oldItems[p])].map { isPiece[$0] } == true
+        }.count
+        guard budget - goneCount >= 0 else { return nil }
+
+        // Build them in map order (each folder, then what's inside it), so a folder and its
+        // contents stay together above whatever they slide over. Boxes that went away go last,
+        // so they're seen shrinking away (nothing else moves until they're gone).
+        var m = Morph(deep: deep)
+        var pieceAt: [Int: Int] = [:]  // item index in `items` → piece index
+        for i in items.indices where isPiece[i] {
+            let it = items[i]
+            let old = oldIndex[key(it)].map { oldItems[$0] }
+            if old?.rect != it.rect { m.changed = true }
+            if old == nil { m.added = true }
+            // Its folder's pictures get a blank space where it is (it has its own piece), so
+            // nothing shows twice while the two move separately. Where it comes, the blank
+            // stays until it appears.
+            if it.parent >= 0, let pi = pieceAt[it.parent] {
+                m.pieces[pi].newMasks.append(it.rect)
+                if let old { m.pieces[pi].oldMasks.append(old.rect) }
+                m.pieces[pi].maskColor = inside(items[it.parent])
+            }
+            pieceAt[i] = m.pieces.count
+            m.pieces.append(MorphPiece(from: old?.rect, to: it.rect, oldSlice: old.flatMap { slice(oldImage, $0.rect) },
+                                       newSlice: slice(newImage, it.rect)))
+        }
+        for i in removed.sorted(by: { oldItems[$0].depth < oldItems[$1].depth }) {
+            let it = oldItems[i]
+            if it.parent >= 0 {
+                // Its folder stays (see `removed`): blank out its place there once it's gone.
+                // If the folder has no piece, it rides along inside a bigger picture.
+                guard let ni = newIndex[key(oldItems[it.parent])], let pi = pieceAt[ni] else { continue }
+                m.pieces[pi].oldMasks.append(it.rect)
+                m.pieces[pi].maskColor = inside(oldItems[it.parent])
+            }
+            m.changed = true
+            m.removed = true
+            m.pieces.append(MorphPiece(from: it.rect, to: nil, oldSlice: slice(oldImage, it.rect), newSlice: nil))
+        }
+        return m
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -525,48 +705,11 @@ final class TreemapNSView: NSView {
     }
 
     private func drawTransition(_ tr: Transition, _ ctx: CGContext) {
-        let elapsed = CACurrentMediaTime() - tr.start
-        func ease(_ raw: Double) -> CGFloat {
-            let raw = min(1, max(0, raw))
-            return CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
-        }
-        let t = ease(elapsed / tr.duration)
+        let raw = min(1, max(0, (CACurrentMediaTime() - tr.start) / tr.duration))
+        let t = CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
         let b = CGRect(origin: .zero, size: layoutSize)
-        if tr.kind == .morph {
-            let addTime = tr.duration - tr.removeTime - tr.moveTime
-            let goT = tr.removeTime > 0 ? ease(elapsed / tr.removeTime) : 1
-            let moveT = ease((elapsed - tr.removeTime) / tr.moveTime)
-            let comeT = addTime > 0 ? ease((elapsed - tr.removeTime - tr.moveTime) / addTime) : 1
-            func point(_ r: CGRect) -> CGRect { CGRect(x: r.midX, y: r.midY, width: 0, height: 0) }
-            /// A folder's picture with the spaces of boxes that come or go painted over.
-            func draw(_ img: CGImage, from base: CGRect, in frame: CGRect, masks: [CGRect], color: RGB, alpha: CGFloat) {
-                guard !masks.isEmpty else { drawImage(img, in: frame, ctx: ctx, alpha: alpha); return }
-                ctx.saveGState()
-                ctx.setAlpha(alpha)
-                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-                drawImage(img, in: frame, ctx: ctx)
-                ctx.setFillColor(color.cg())
-                for m in masks { ctx.fill(mapRect(m, from: base, to: frame)) }
-                ctx.endTransparencyLayer()
-                ctx.restoreGState()
-            }
-            for p in tr.pieces {
-                switch (p.from, p.to) {
-                case let (from?, to?):
-                    let frame = lerp(from, to, moveT)
-                    if let n = p.newSlice { draw(n, from: to, in: frame, masks: p.newMasks, color: p.maskColor, alpha: 1) }
-                    if let o = p.oldSlice, moveT < 1 {
-                        draw(o, from: from, in: frame, masks: p.oldMasks, color: p.maskColor, alpha: 1 - moveT)
-                    }
-                case let (nil, to?):
-                    if comeT > 0, let n = p.newSlice { drawImage(n, in: lerp(point(to), to, comeT), ctx: ctx, alpha: comeT) }
-                case let (from?, nil):
-                    if goT < 1, let o = p.oldSlice { drawImage(o, in: lerp(from, point(from), goT), ctx: ctx, alpha: 1 - goT) }
-                case (nil, nil): break
-                }
-            }
-            return
-        }
+        // A morph is drawn by Core Animation (see `animateMorph`); behind it, just the background.
+        if tr.kind == .morph { return }
         if tr.kind == .zoomIn {
             let frame = lerp(tr.rect, b, t)
             drawImage(tr.oldImage, in: mapRect(b, from: tr.rect, to: frame), ctx: ctx)

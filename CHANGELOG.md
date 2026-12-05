@@ -7,6 +7,20 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.22.0 (build 26) — 2026-12-04
+
+- **Hiding and showing animate in steps at every level**, not just the top two: when something
+  deep inside a folder is hidden or shown, every box around it on the way up (and beside it)
+  slides as well, and its own folder leaves a blank space for it.
+- **The hide/show animation runs on the graphics hardware** (Core Animation) instead of being
+  redrawn on every frame, so it stays smooth however many boxes move. Before, frames took around
+  25–30 ms on a typical folder, with a stall at the start; done the old way, every level would
+  have taken up to a second a frame on a deep folder such as /Library.
+- A very big change (over 2,500 boxes moving) still falls back to animating the top two levels.
+- Developer aids: `--morph-bench <folder>` prints how many pieces an animation uses and how long
+  it takes to set up; `SG_DEMO_MORPH=<slowdown>` hides and shows a deep box every few seconds,
+  slowed down; `SG_DEMO_FREEZE=<0…1>` holds each animation at that point.
+
 ## 2.21.0 (build 25) — 2026-12-04
 
 - **The Hide/Show menu points things out on the map.** While the mouse is on Free Space,

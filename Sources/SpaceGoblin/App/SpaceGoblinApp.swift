@@ -19,6 +19,10 @@ struct SpaceGoblinApp: App {
             let (path, out, scanning) = (args[i + 1], args[i + 2], args.contains("--scanning"))
             MainActor.assumeIsolated { Snapshot.run(path: path, out: out, scanning: scanning) }
         }
+        if let i = args.firstIndex(of: "--morph-bench"), i + 1 < args.count {
+            let path = args[i + 1]
+            MainActor.assumeIsolated { Snapshot.morphBench(path: path) }
+        }
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
             let path = args[i + 1]
             DispatchQueue.main.async { SelfTest.run(path: path) }

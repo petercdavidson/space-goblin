@@ -140,8 +140,26 @@ final class WindowModel {
         }
     }
 
+    /// Developer aid: with SG_DEMO_MORPH=<slowdown> set, once a scan finishes, hides and shows
+    /// again a box deep in the map every few seconds, so the hide/show animation can be watched.
+    private func startMorphDemo() {
+        guard let slow = Double(ProcessInfo.processInfo.environment["SG_DEMO_MORPH"] ?? ""),
+              let scan = session?.path else { return }
+        let items = treemapView?.debugItems ?? []
+        let maxDepth = items.map(\.depth).max() ?? 0
+        guard let target = items.filter({ $0.depth == min(maxDepth, 3) && !$0.node.isRoot && ($0.kind == .directory || $0.kind == .file) })
+            .max(by: { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height })?.node.path else { return }
+        Timer.scheduledTimer(withTimeInterval: max(2, 1.2 * slow), repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let p = Preferences.shared
+                if p.hiddenPaths(in: scan).contains(target) { p.unignore(target, in: scan) } else { p.ignore(target, in: scan) }
+            }
+        }
+    }
+
     /// Called when the shown session's scan finishes.
     func sessionDidFinish() {
+        startMorphDemo()
         rescanSkipped()
         guard let s = session, let p = pendingFocusPath else { return }
         pendingFocusPath = nil

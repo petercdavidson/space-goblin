@@ -57,6 +57,54 @@ enum Snapshot {
         exit(0)
     }
 
+    /// `SpaceGoblin --morph-bench <folder>`: how many pieces the hide/show animation cuts the map
+    /// (1400×900 pt, 2x) into, and how long the new layout plus setting up the animation takes,
+    /// when one deep box is hidden and shown again, and when hidden files are.
+    /// Reads the folder only; prints numbers, no names.
+    static func morphBench(path: String) -> Never {
+        let scanner = Scanner(path: path, filter: FilterOptions())
+        let sem = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: ScanResult?
+        Task.detached {
+            result = await scanner.scan()
+            sem.signal()
+        }
+        sem.wait()
+        guard let r = result else { print("scan failed"); exit(1) }
+        let view = TreemapNSView(frame: CGRect(x: 0, y: 0, width: 1400, height: 900))
+        var version = 1
+        func show(_ f: FilterOptions, _ label: String) {
+            r.root.applyFilters(f)
+            version += 1
+            let t0 = CACurrentMediaTime()
+            view.update(root: r.root, version: version, selection: nil, colorMode: .folder,
+                        animationFactor: 1, scanning: false, scanEstimate: nil, style: Preferences.shared.style)
+            let setup = CACurrentMediaTime() - t0
+            guard let pieces = view.debugMorphPieces else { print("\(label): no animation"); return }
+            print(String(format: "%@: %d pieces, set up in %.1fms", label, pieces, setup * 1000))
+        }
+        view.update(root: r.root, version: version, selection: nil, colorMode: .folder, animationFactor: 1,
+                    scanning: false, scanEstimate: nil, style: Preferences.shared.style)
+        let items = view.debugItems
+        print("\(items.count) boxes, \(items.map(\.depth).max() ?? 0) levels deep")
+        // A box well down the map, big enough to see.
+        for want in [5, 3, 2] {
+            if let deep = items.filter({ $0.depth >= want && ($0.kind == .directory || $0.kind == .file) })
+                .max(by: { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }) {
+                var f = FilterOptions()
+                f.ignoredPaths = [deep.node.path]
+                show(f, "hide a box \(deep.depth) levels down")
+                show(FilterOptions(), "show it again")
+                break
+            }
+        }
+        var hidden = FilterOptions()
+        hidden.hideHidden = true
+        show(hidden, "hide hidden files")
+        show(FilterOptions(), "show hidden files")
+        exit(0)
+    }
+
     static func run(path: String, out: String, scanning: Bool) -> Never {
         let scanner = Scanner(path: path, filter: Preferences.shared.filter(for: path))
         let sem = DispatchSemaphore(value: 0)
