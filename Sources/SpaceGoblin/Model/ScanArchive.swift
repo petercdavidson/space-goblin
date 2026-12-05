@@ -167,7 +167,8 @@ enum ScanArchive {
 
     private static func decodeNode(_ r: inout Reader, parent: FileNode?, version: UInt8) throws -> FileNode {
         guard let kind = FileNode.Kind(rawValue: try r.u8()) else { throw Reader.Failure() }
-        let flags = FileNode.Flags(rawValue: try r.u8())
+        // Bit 1 was the "restricted" flag before 2.23: drop it so it can be reused.
+        let flags = FileNode.Flags(rawValue: try r.u8() & ~(1 << 1))
         let name = try r.string()
         let size = Int64(try r.uint())
         let modified = TimeInterval(try r.int())

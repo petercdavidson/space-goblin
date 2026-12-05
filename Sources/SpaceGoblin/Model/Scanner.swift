@@ -101,7 +101,6 @@ final class Scanner: @unchecked Sendable {
     /// Live mode: folders ignored during the scan. They (and everything under them) aren't read.
     private var skipped: [String] = []
     private let skipPaths: Set<String>
-    private let myUID = getuid()
 
     struct Inode: Hashable { let dev: Int32; let ino: UInt64 }
     private let inodeLock = NSLock()
@@ -146,7 +145,6 @@ final class Scanner: @unchecked Sendable {
             var flags: FileNode.Flags = []
             let lastComponent = (p as NSString).lastPathComponent
             if lastComponent.hasPrefix(".") { flags.insert(.hidden) }
-            if st.st_uid != getuid() { flags.insert(.restricted) }
             if Scanner.isPackage(lastComponent) { flags.insert(.package) }
             let mtime = TimeInterval(st.st_mtimespec.tv_sec)
             if (st.st_mode & S_IFMT) == S_IFDIR {
@@ -370,7 +368,7 @@ final class Scanner: @unchecked Sendable {
             let ok = l.err == 0
             if !live {
                 node.children = l.children
-                if !ok { node.flags.insert([.unreadable, .restricted]) }
+                if !ok { node.flags.insert(.unreadable) }
             }
             // Queue the read before its subdirectories can be picked up, so reads stay in order.
             if live { reads.append(DirectoryRead(node: node, children: l.children, ok: ok)) }
@@ -408,7 +406,6 @@ final class Scanner: @unchecked Sendable {
         enum Kind { case directory, file, other }
         var kind: Kind
         var hidden: Bool  // UF_HIDDEN
-        var uid: uid_t
         var mtime: Int
         var size: Int64
         /// Full (logical) size, for online-only files.
@@ -441,7 +438,6 @@ final class Scanner: @unchecked Sendable {
                      path: String, slot: Int, to l: inout Listing) -> Bool {
         var flags: FileNode.Flags = []
         if name.hasPrefix(".") || e.hidden { flags.insert(.hidden) }
-        if e.uid != myUID { flags.insert(.restricted) }
         let mtime = TimeInterval(e.mtime)
 
         switch e.kind {
@@ -495,7 +491,7 @@ final class Scanner: @unchecked Sendable {
         a.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
         a.commonattr = attrgroup_t(truncatingIfNeeded: ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_ERROR)
             | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_DEVID) | attrgroup_t(ATTR_CMN_OBJTYPE)
-            | attrgroup_t(ATTR_CMN_MODTIME) | attrgroup_t(ATTR_CMN_OWNERID) | attrgroup_t(ATTR_CMN_FLAGS)
+            | attrgroup_t(ATTR_CMN_MODTIME) | attrgroup_t(ATTR_CMN_FLAGS)
             | attrgroup_t(ATTR_CMN_FILEID)
         a.fileattr = attrgroup_t(ATTR_FILE_LINKCOUNT) | attrgroup_t(ATTR_FILE_TOTALSIZE) | attrgroup_t(ATTR_FILE_ALLOCSIZE)
         return a
@@ -539,7 +535,7 @@ final class Scanner: @unchecked Sendable {
                 p += MemoryLayout<attrreference_t>.size
                 if error != 0 { continue }  // Like a failed fstatat: leave it out.
 
-                var e = Entry(kind: .other, hidden: false, uid: 0, mtime: 0, size: 0, links: 1, dev: 0, ino: 0)
+                var e = Entry(kind: .other, hidden: false, mtime: 0, size: 0, links: 1, dev: 0, ino: 0)
                 if has(ATTR_CMN_DEVID) { e.dev = take(Int32.self) }
                 if has(ATTR_CMN_OBJTYPE) {
                     switch take(UInt32.self) {
@@ -549,7 +545,6 @@ final class Scanner: @unchecked Sendable {
                     }
                 }
                 if has(ATTR_CMN_MODTIME) { e.mtime = take(timespec.self).tv_sec }
-                if has(ATTR_CMN_OWNERID) { e.uid = take(uid_t.self) }
                 if has(ATTR_CMN_FLAGS) {
                     let f = take(UInt32.self)
                     e.hidden = f & UInt32(UF_HIDDEN) != 0
@@ -596,7 +591,7 @@ final class Scanner: @unchecked Sendable {
 
             let type = st.st_mode & S_IFMT
             let e = Entry(kind: type == S_IFDIR ? .directory : type == S_IFREG ? .file : .other,
-                          hidden: (st.st_flags & UInt32(UF_HIDDEN)) != 0, uid: st.st_uid,
+                          hidden: (st.st_flags & UInt32(UF_HIDDEN)) != 0,
                           mtime: st.st_mtimespec.tv_sec, size: Int64(st.st_blocks) * 512,
                           logicalSize: Int64(st.st_size), dataless: (st.st_flags & UInt32(SF_DATALESS)) != 0,
                           links: UInt32(st.st_nlink), dev: st.st_dev, ino: st.st_ino)

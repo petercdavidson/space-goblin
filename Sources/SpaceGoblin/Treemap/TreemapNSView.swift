@@ -11,7 +11,7 @@ final class TreemapNSView: NSView {
     /// A kind of thing the map can point out: while the mouse is on its row in the Hide/Show
     /// menu, every box of that kind gets an outline and the rest of the map dims.
     enum Highlight: Equatable {
-        case freeSpace, unaccounted, unscanned, hidden, restricted
+        case freeSpace, unaccounted, unscanned, hidden
 
         /// The Hide/Show menu rows, by title.
         static func forMenuTitle(_ title: String) -> Highlight? {
@@ -20,7 +20,6 @@ final class TreemapNSView: NSView {
             case "Unreadable & System Space": .unaccounted
             case "Still Scanning Space": .unscanned
             case "Hidden Files": .hidden
-            case "Restricted Files": .restricted
             default: nil
             }
         }
@@ -313,14 +312,13 @@ final class TreemapNSView: NSView {
         func has(_ n: FileNode) -> Bool {
             switch h {
             case .hidden: n.flags.contains(.hidden)
-            case .restricted: n.kind == .file && n.flags.contains(.restricted)
             default: false
             }
         }
         switch (h, item.kind) {
         case (.freeSpace, .freeSpace), (.unaccounted, .unaccounted), (.unscanned, .unscanned): return true
-        case (.hidden, .directory), (.hidden, .file), (.restricted, .file): return has(item.node)
-        case (.hidden, .aggregate), (.restricted, .aggregate):
+        case (.hidden, .directory), (.hidden, .file): return has(item.node)
+        case (.hidden, .aggregate):
             // Small items lumped together: if any of them is one.
             return item.node.children.contains {
                 !$0.flags.contains(.excluded) && !shown.contains(ObjectIdentifier($0)) && has($0)

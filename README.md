@@ -65,7 +65,8 @@ the app from Dropbox don't need the certificate.
   cause (macOS privacy protection, permissions such as system folders or other users' homes,
   removed during the scan).
 - **Hover** shows a card with icon, name, size, % of the current view, file count, modified
-  date, full path, and hidden/restricted badges.
+  date, full path, and badges for hidden items, items owned by others, and folders that
+  couldn't be read.
 - **Breadcrumbs** in the toolbar (click any level; long paths collapse into a menu), plus Home
   and Zoom Out buttons.
 - **Zoom in** by double-clicking a folder, pressing Return, ⌘↓, or pinching out. **Zoom out**
@@ -80,8 +81,8 @@ the app from Dropbox don't need the certificate.
 - **Space** toggles Quick Look for the selection.
 - **Options (gear) menu**: color by Folder or by File Type (with a legend of totals per type),
   hover info on/off, animation on/off, live map updates (Fast/Calm), Show List, Rescan, Show in Finder.
-- **Hide menu**: hide Free Space, Hidden Files, or Restricted Files (owned by another
-  user, e.g. system files). Items you hide via right-click are listed there and can be
+- **Hide menu**: hide Free Space, Unreadable & System Space, Still Scanning Space, or Hidden
+  Files. Items you hide via right-click are listed there and can be
   unhidden one at a time or with Unhide All. Hidden items are left out of the map and its
   totals and aren't read by later scans. Settings persist and are also in Settings (⌘,).
 

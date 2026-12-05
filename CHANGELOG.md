@@ -7,6 +7,20 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.23.0 (build 27) — 2026-12-04
+
+- **The Restricted Files rule is gone** from the Hide/Show menu and Settings. It hid files owned
+  by another user or the system, but most of those (everything in /Applications, for one) are
+  perfectly readable, ownership doesn't decide what you can clean up, and it never hid folders,
+  because hiding root-owned /Users would have hidden your whole home folder.
+- **Folders the scan couldn't open are just "unreadable" now**, not also "restricted". On a disk
+  scan their contents are part of Unreadable & System Space, as before; the "N folders couldn't
+  be read" list (with its "Restricted by permissions" group) is unchanged.
+- **The ownership badge stays**: hover over something that isn't yours and it still says
+  "Owned by the system (root)" or "Owned by *name*". It's checked when you hover instead of
+  during the scan, so scans no longer ask for each item's owner.
+- Saved scans from earlier versions load as before.
+
 ## 2.22.0 (build 26) — 2026-12-04
 
 - **Hiding and showing animate in steps at every level**, not just the top two: when something

@@ -286,7 +286,7 @@ final class ScanSession: Identifiable {
             dir.flags.insert(.skipped)
             skippedNodes.append(dir)
         }
-        if !read.ok { dir.flags.insert([.unreadable, .restricted]) }
+        if !read.ok { dir.flags.insert(.unreadable) }
         var subdirs: Int32 = 0
         for c in read.children where c.kind == .directory { subdirs += 1 }
         dir.children.append(contentsOf: read.children)

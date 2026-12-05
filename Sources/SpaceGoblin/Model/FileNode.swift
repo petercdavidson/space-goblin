@@ -15,8 +15,8 @@ final class FileNode: @unchecked Sendable {
     struct Flags: OptionSet, Sendable {
         let rawValue: UInt8
         static let hidden = Flags(rawValue: 1 << 0)
-        /// Owned by another user (typically root) or unreadable.
-        static let restricted = Flags(rawValue: 1 << 1)
+        // 1 << 1 was "restricted" (owned by another user) until 2.23. Saved scans may still
+        // have it set, so ScanArchive clears it on load; it's free to reuse.
         static let package = Flags(rawValue: 1 << 2)
         /// A directory we were not allowed to open.
         static let unreadable = Flags(rawValue: 1 << 3)
@@ -166,7 +166,6 @@ final class FileNode: @unchecked Sendable {
 
 struct FilterOptions: Equatable, Sendable {
     var hideHidden = false
-    var hideRestricted = false
     var hideFreeSpace = false
     var hideUnaccounted = false
     /// Online-only files count at their full size instead of their size on disk (0).
@@ -197,8 +196,7 @@ extension FileNode {
             switch kind {
             case .freeSpace: if o.hideFreeSpace { excluded = true }
             case .unaccounted: if o.hideUnaccounted { excluded = true }
-            case .file: if o.hideRestricted && flags.contains(.restricted) { excluded = true }
-            case .directory: break
+            case .file, .directory: break
             }
             if o.hideHidden && flags.contains(.hidden) { excluded = true }
         }

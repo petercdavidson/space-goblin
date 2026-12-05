@@ -323,7 +323,7 @@ struct IgnoreMenu: View {
         } label: {
             Label("Hide/Show", systemImage: activeCount > 0 ? "eye.slash.fill" : "eye.slash")
         }
-        .help(activeCount > 0 ? "Hide/Show: \(activeCount) hide rule(s) on" : "Hide/Show free space, hidden files, restricted files or specific items")
+        .help(activeCount > 0 ? "Hide/Show: \(activeCount) hide rule(s) on" : "Hide/Show free space, hidden files or specific items")
         .toolbarMenuOpensOnRightClick()
     }
 
@@ -363,7 +363,6 @@ struct IgnoreMenuItems: View {
             eye("Unreadable & System Space", rule(\.unaccounted))
             eye("Still Scanning Space", rule(\.unscanned))
             eye("Hidden Files", rule(\.hidden))
-            eye("Restricted Files", rule(\.restricted))
         }
         if let scan, !hiddenPaths.isEmpty {
             Section("Items You’ve Hidden in This Scan") {
@@ -551,7 +550,8 @@ struct HoverCard: View {
     @ViewBuilder private var badges: some View {
         let f = item.node.flags
         let online = item.node.isOnlineOnly
-        if f.contains(.unreadable) || f.contains(.restricted) || f.contains(.hidden) || f.contains(.scanning) || online {
+        let owner = f.contains(.unreadable) ? nil : ownerText
+        if f.contains(.unreadable) || owner != nil || f.contains(.hidden) || f.contains(.scanning) || online {
             HStack(spacing: 6) {
                 if online { badge("Not downloaded", "icloud", .secondary) }
                 if f.contains(.scanning) {
@@ -559,7 +559,7 @@ struct HoverCard: View {
                     else { badge("Still scanning", "hourglass", .tint) }
                 }
                 if f.contains(.unreadable) { badge("No access", "lock.fill", .orange) }
-                else if f.contains(.restricted) { badge(ownerText, "lock", .secondary) }
+                else if let owner { badge(owner, "lock", .secondary) }
                 if f.contains(.hidden) { badge("Hidden", "eye.slash", .secondary) }
             }
         }
@@ -573,11 +573,12 @@ struct HoverCard: View {
         return "\(Fmt.size(n.onlineSize)) not downloaded"
     }
 
-    /// Who owns a restricted item. Most are owned by root: apps from the App Store or an
-    /// installer package, and system files.
-    private var ownerText: String {
+    /// Who owns the item, if it isn't you. Most such items are owned by root: apps from the
+    /// App Store or an installer package, and system files. Checked on hover, not during the scan.
+    private var ownerText: String? {
+        guard item.kind == .directory || item.kind == .file else { return nil }
         var st = stat()
-        guard lstat(item.node.path, &st) == 0 else { return "Owned by another user" }
+        guard lstat(item.node.path, &st) == 0, st.st_uid != getuid() else { return nil }
         if st.st_uid == 0 { return "Owned by the system (root)" }
         if let pw = getpwuid(st.st_uid), let name = String(validatingCString: pw.pointee.pw_name) {
             return "Owned by \(name)"

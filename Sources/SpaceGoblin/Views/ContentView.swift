@@ -403,7 +403,6 @@ private struct HideSettings: View {
                 eye("Unreadable & system space (disk scans)", $prefs.hideUnaccounted)
                 eye("Still-scanning space (while a disk scan runs)", $prefs.hideUnscanned)
                 eye("Hidden files", $prefs.hideHidden)
-                eye("Restricted files (owned by other users or the system)", $prefs.hideRestricted)
             } header: {
                 Text("Hide/Show in New Scans")
             } footer: {

@@ -170,6 +170,15 @@ enum SelfTest {
                 } else {
                     check(false, "saved results decode")
                 }
+                // Scans saved before 2.23 set bit 1 ("restricted"); loading drops it.
+                let old = FileNode.Flags(rawValue: 1 << 1)
+                if let c = r.root.children.first {
+                    c.flags.insert(old)
+                    let l = try? ScanArchive.decode(Data(ScanArchive.encode(r)))
+                    c.flags.remove(old)
+                    func anyOld(_ n: FileNode) -> Bool { n.flags.contains(old) || n.children.contains(where: anyOld) }
+                    check(l != nil && !anyOld(l!.root), "old restricted bit is dropped when loading a saved scan")
+                }
             }
 
             // Stopping keeps what was read; the saved copy comes back stopped; resuming finishes

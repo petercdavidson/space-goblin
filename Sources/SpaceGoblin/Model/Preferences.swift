@@ -88,9 +88,8 @@ struct HideRules: Codable, Equatable {
     /// Live disk scans: leave out the "Still scanning" block so what's been read fills the map.
     var unscanned = false
     var hidden = false
-    var restricted = false
 
-    var count: Int { [freeSpace, unaccounted, unscanned, hidden, restricted].filter { $0 }.count }
+    var count: Int { [freeSpace, unaccounted, unscanned, hidden].filter { $0 }.count }
 }
 
 /// The map's spacing (Settings → Map Appearance → Spacing).
@@ -216,7 +215,6 @@ final class Preferences {
     // changed from the Hide menu, so changing these doesn't touch scans already open or saved.
     // (Before 2.17 these applied to every scan; the keys are the same.)
     var hideHidden: Bool { didSet { defaults.set(hideHidden, forKey: "hideHidden") } }
-    var hideRestricted: Bool { didSet { defaults.set(hideRestricted, forKey: "hideRestricted") } }
     var hideFreeSpace: Bool { didSet { defaults.set(hideFreeSpace, forKey: "hideFreeSpace") } }
     var hideUnaccounted: Bool { didSet { defaults.set(hideUnaccounted, forKey: "hideUnaccounted") } }
     var hideUnscanned: Bool { didSet { defaults.set(hideUnscanned, forKey: "hideUnscanned") } }
@@ -267,7 +265,7 @@ final class Preferences {
             ?? (d.object(forKey: "animateZoom") != nil && !d.bool(forKey: "animateZoom") ? .off : .normal)
         d.removeObject(forKey: "animateZoom")
         hideHidden = d.bool(forKey: "hideHidden")
-        hideRestricted = d.bool(forKey: "hideRestricted")
+        d.removeObject(forKey: "hideRestricted")  // removed in 2.23 with the Restricted Files rule
         hideFreeSpace = d.bool(forKey: "hideFreeSpace")
         hideUnaccounted = d.bool(forKey: "hideUnaccounted")
         hideUnscanned = d.bool(forKey: "hideUnscanned")
@@ -328,15 +326,14 @@ final class Preferences {
     /// The hide settings for the scan of `scan`: its own rules and hidden items.
     func filter(for scan: String) -> FilterOptions {
         let h = hideRules(in: scan)
-        return FilterOptions(hideHidden: h.hidden, hideRestricted: h.restricted,
-                             hideFreeSpace: h.freeSpace, hideUnaccounted: h.unaccounted,
+        return FilterOptions(hideHidden: h.hidden, hideFreeSpace: h.freeSpace, hideUnaccounted: h.unaccounted,
                              fullSizeOnlineOnly: fullSizeOnlineOnly, ignoredPaths: Set(hiddenPaths(in: scan)))
     }
 
     /// The defaults new scans start with (Settings → Hide).
     var defaultHideRules: HideRules {
         HideRules(freeSpace: hideFreeSpace, unaccounted: hideUnaccounted, unscanned: hideUnscanned,
-                  hidden: hideHidden, restricted: hideRestricted)
+                  hidden: hideHidden)
     }
 
     /// The hide rules of the scan of `scan` (the defaults until it has its own).
