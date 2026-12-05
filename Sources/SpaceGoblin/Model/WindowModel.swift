@@ -159,6 +159,26 @@ final class WindowModel {
         open(path: s.path, restoreFocusPath: focus?.path, fresh: true)
     }
 
+    /// The Rescan button and ⌘R: the folder being looked at, staying there (or the whole
+    /// location from the top, or while a scan runs, which restarts it).
+    func rescanCurrent() {
+        guard let f = focus, !isScanning, !f.isRoot else { rescanAll(); return }
+        rescan(f)
+    }
+
+    /// What the Rescan button rescans: nil for the whole location.
+    var rescanTarget: FileNode? {
+        guard let f = focus, !isScanning, !f.isRoot else { return nil }
+        return f
+    }
+
+    /// Starts a separate scan of a folder inside this one, in this window. This scan's results
+    /// are kept (open them again from Home).
+    func newScan(of node: FileNode) {
+        guard node.isDirectory, !node.isRoot else { return }
+        open(path: node.path, fresh: true)
+    }
+
     // MARK: - Navigation
 
     /// The map can be navigated, including during a scan. Zooming into a folder that's still
@@ -240,6 +260,7 @@ final class WindowModel {
         case .reveal: NSWorkspace.shared.activateFileViewerSelecting([node.url])
         case .zoomIn: zoom(into: node)
         case .rescan: rescan(node)
+        case .newScan: newScan(of: node)
         case .ignore: ignore(node)
         case .skip: skipFolder(node.path)
         case .copyPath:

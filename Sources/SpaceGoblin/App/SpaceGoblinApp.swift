@@ -197,7 +197,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(!inTreemap)
             Divider()
-            Button("Rescan") { model?.rescanAll() }
+            Button("Rescan") { model?.rescanCurrent() }
                 .keyboardShortcut("r")
                 .disabled(model?.screen != .treemap || model?.session == nil)
             Button("Rescan Selection") { if let s = model?.selection { model?.rescan(s) } }

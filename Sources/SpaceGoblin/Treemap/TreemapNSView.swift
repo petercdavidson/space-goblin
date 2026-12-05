@@ -4,10 +4,28 @@ import Quartz
 /// Space Goblin is read-only: no action here may create, modify, move, or delete files,
 /// or change their metadata (including "last opened" dates). Leave that to the Finder.
 enum TreemapAction: Int {
-    case quickLook, reveal, zoomIn, rescan, ignore, copyPath, skip
+    case quickLook, reveal, zoomIn, rescan, ignore, copyPath, skip, newScan
 }
 
 final class TreemapNSView: NSView {
+    /// A kind of thing the map can point out: while the mouse is on its row in the Hide/Show
+    /// menu, every box of that kind gets an outline and the rest of the map dims.
+    enum Highlight: Equatable {
+        case freeSpace, unaccounted, unscanned, hidden, restricted
+
+        /// The Hide/Show menu rows, by title.
+        static func forMenuTitle(_ title: String) -> Highlight? {
+            switch title {
+            case "Free Space": .freeSpace
+            case "Unreadable & System Space": .unaccounted
+            case "Still Scanning Space": .unscanned
+            case "Hidden Files": .hidden
+            case "Restricted Files": .restricted
+            default: nil
+            }
+        }
+    }
+
     var onHover: ((TreemapItem?, CGPoint) -> Void)?
     var onSelect: ((FileNode?) -> Void)?
     var onZoomIn: ((FileNode) -> Void)?
@@ -25,7 +43,11 @@ final class TreemapNSView: NSView {
     private var version = -1
     private var colorMode: ColorMode = .folder
     private var style = TreemapStyle()
-    private var animate = true
+    /// Multiplies animation lengths; 0 turns animation off (Settings → Zoom and hide animations).
+    private var animationFactor: Double = 1
+    private var animate: Bool { animationFactor > 0 }
+    /// Holding Shift as an animation starts plays it this many times slower, as macOS once did.
+    private static let slowMotion: Double = 8
 
     private var items: [TreemapItem] = []
     private var image: CGImage?
@@ -40,6 +62,10 @@ final class TreemapNSView: NSView {
         let start: CFTimeInterval
         let duration: CFTimeInterval
         let kind: Kind
+        /// Morph: how long boxes that went away take to go (first), then the move, then how long
+        /// new boxes take to appear (last), in seconds. They add up to `duration`.
+        var removeTime: CFTimeInterval = 0
+        var moveTime: CFTimeInterval = 0
         let oldImage: CGImage
         let newImage: CGImage
         /// Zoom in: the target's rect in the old layout. Zoom out: the old root's rect in the new layout.
@@ -55,9 +81,23 @@ final class TreemapNSView: NSView {
         let to: CGRect?
         let oldSlice: CGImage?
         let newSlice: CGImage?
+        /// A moving folder's boxes inside it that go away (`from` coordinates) or appear (`to`
+        /// coordinates). Its pictures have them painted over with `maskColor` (the inside of the
+        /// folder), so they leave a blank space while going, and there's room ready for them to
+        /// appear in.
+        var oldMasks: [CGRect] = []
+        var newMasks: [CGRect] = []
+        var maskColor = Palette.background
     }
 
     private var transition: Transition?
+    /// What the Hide/Show menu row under the mouse is about.
+    private var highlight: Highlight? {
+        didSet { if highlight != oldValue { highlightRects = nil; needsDisplay = true } }
+    }
+    /// The boxes `highlight` outlines, worked out when first drawn.
+    private var highlightRects: [CGRect]?
+    private var menuWatch: Timer?
     private var displayLink: CADisplayLink?
     /// True while a zoom animation runs (clicks and hover wait for it).
     private var isZooming: Bool { transition != nil }
@@ -83,6 +123,8 @@ final class TreemapNSView: NSView {
         // see-through toolbar (macOS 26), which then showed a dark band over the map.
         clipsToBounds = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        NotificationCenter.default.addObserver(self, selector: #selector(menuDidBeginTracking), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(menuDidEndTracking), name: NSMenu.didEndTrackingNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -90,9 +132,9 @@ final class TreemapNSView: NSView {
     // MARK: - Updates from SwiftUI
 
     func update(root newRoot: FileNode?, version newVersion: Int, selection newSelection: FileNode?,
-                colorMode newMode: ColorMode, animate newAnimate: Bool, scanning: Bool, scanEstimate: Int64?,
+                colorMode newMode: ColorMode, animationFactor newFactor: Double, scanning: Bool, scanEstimate: Int64?,
                 style newStyle: TreemapStyle = TreemapStyle()) {
-        animate = newAnimate
+        animationFactor = newFactor
         let styleChanged = newStyle != style
         let oldStyle = style
         style = newStyle
@@ -172,6 +214,7 @@ final class TreemapNSView: NSView {
         }
         layoutSize = bounds.size
         layoutScale = scale
+        highlightRects = nil
         hoverIndex = nil
         updateSelectionIndex()
         needsDisplay = true
@@ -247,6 +290,7 @@ final class TreemapNSView: NSView {
             ctx.setLineWidth(1)
             ctx.strokePath()
         }
+        if let h = highlight { drawHighlight(h, ctx) }
         if let i = hoverIndex, i < items.count {
             let r = items[i].rect
             ctx.addPath(roundedPath(r, style.cornerRadius))
@@ -257,6 +301,82 @@ final class TreemapNSView: NSView {
             ctx.setLineWidth(1.5)
             ctx.strokePath()
         }
+    }
+
+    // MARK: - Highlight
+
+    private func matches(_ item: TreemapItem, _ h: Highlight, shown: Set<ObjectIdentifier>) -> Bool {
+        func has(_ n: FileNode) -> Bool {
+            switch h {
+            case .hidden: n.flags.contains(.hidden)
+            case .restricted: n.kind == .file && n.flags.contains(.restricted)
+            default: false
+            }
+        }
+        switch (h, item.kind) {
+        case (.freeSpace, .freeSpace), (.unaccounted, .unaccounted), (.unscanned, .unscanned): return true
+        case (.hidden, .directory), (.hidden, .file), (.restricted, .file): return has(item.node)
+        case (.hidden, .aggregate), (.restricted, .aggregate):
+            // Small items lumped together: if any of them is one.
+            return item.node.children.contains {
+                !$0.flags.contains(.excluded) && !shown.contains(ObjectIdentifier($0)) && has($0)
+            }
+        default: return false
+        }
+    }
+
+    private func drawHighlight(_ h: Highlight, _ ctx: CGContext) {
+        if highlightRects == nil {
+            let shown = Set(items.filter { $0.kind == .directory || $0.kind == .file }.map { ObjectIdentifier($0.node) })
+            var rects: [CGRect] = []
+            for it in items where matches(it, h, shown: shown) {
+                // Inside a box that's already outlined, there's nothing more to point out.
+                if rects.contains(where: { $0.contains(it.rect) }) { continue }
+                rects.append(it.rect)
+            }
+            highlightRects = rects
+        }
+        // Nothing of the kind on the map (say it's hidden): leave the map as it is.
+        guard let rects = highlightRects, !rects.isEmpty else { return }
+        let outline = CGMutablePath()
+        for r in rects { outline.addPath(roundedPath(r, style.cornerRadius)) }
+        // Dim everything else.
+        let dim = CGMutablePath()
+        dim.addRect(bounds)
+        dim.addPath(outline)
+        ctx.addPath(dim)
+        ctx.setFillColor(RGB.black.cg(0.55))
+        ctx.fillPath(using: .evenOdd)
+        // Then outline each one, with a dark edge so small ones stand out on any color.
+        for (color, width) in [(RGB.black.cg(0.6), CGFloat(4)), (NSColor.systemYellow.cgColor, CGFloat(2))] {
+            ctx.addPath(outline)
+            ctx.setStrokeColor(color)
+            ctx.setLineWidth(width)
+            ctx.strokePath()
+        }
+    }
+
+    /// While the window's Hide/Show menu is open, outlines what the row under the mouse is about.
+    @objc private func menuDidBeginTracking(_ note: Notification) {
+        guard let menu = note.object as? NSMenu, window?.isKeyWindow == true,
+              menu.items.contains(where: { $0.title == "Hidden Files" }),
+              menu.items.contains(where: { $0.title == "Free Space" }) else { return }
+        menuWatch?.invalidate()
+        // NSMenu has no notice for the highlighted row, so look a few times a second.
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self, weak menu] _ in
+            MainActor.assumeIsolated {
+                self?.highlight = menu?.highlightedItem.flatMap { Highlight.forMenuTitle($0.title) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        menuWatch = timer
+    }
+
+    @objc private func menuDidEndTracking(_ note: Notification) {
+        guard menuWatch != nil else { return }
+        menuWatch?.invalidate()
+        menuWatch = nil
+        highlight = nil
     }
 
     private func roundedPath(_ r: CGRect, _ radius: CGFloat) -> CGPath {
@@ -303,10 +423,15 @@ final class TreemapNSView: NSView {
             }
         }
         guard let rect, rect.width > 1, rect.height > 1 else { return }
-        transition = Transition(start: CACurrentMediaTime(), duration: 0.32, kind: zoomIn ? .zoomIn : .zoomOut,
+        transition = Transition(start: CACurrentMediaTime(), duration: 0.32 * speed, kind: zoomIn ? .zoomIn : .zoomOut,
                                 oldImage: oldImage, newImage: newImage, rect: rect)
         startDisplayLink()
         needsDisplay = true
+    }
+
+    /// How much longer than standard this animation runs: the speed setting, and Shift for slow motion.
+    private var speed: Double {
+        animationFactor * (NSEvent.modifierFlags.contains(.shift) ? Self.slowMotion : 1)
     }
 
     /// Settings that hide, show or regroup boxes, as opposed to ones dragged on a slider.
@@ -315,7 +440,9 @@ final class TreemapNSView: NSView {
             || a.combineChains != b.combineChains || a.folderNameDepth != b.folderNameDepth
     }
 
-    /// Morphs the top two levels of boxes from `oldItems` to the current layout.
+    /// Morphs the top two levels of boxes from `oldItems` to the current layout, in up to three
+    /// steps so it's easy to follow: boxes that went away go first, leaving a blank space; then
+    /// the rest move to their new places, leaving room for anything new; then new boxes appear.
     private func startMorph(oldItems: [TreemapItem], oldImage: CGImage, newImage: CGImage) {
         struct Key: Hashable { let node: ObjectIdentifier; let kind: TreemapItem.Kind }
         func key(_ it: TreemapItem) -> Key { Key(node: ObjectIdentifier(it.node), kind: it.kind) }
@@ -327,27 +454,60 @@ final class TreemapNSView: NSView {
         var oldByKey: [Key: TreemapItem] = [:]
         for it in olds { oldByKey[key(it)] = it }
         let newKeys = Set(news.map(key))
-        var changed = false
+        // Top-level boxes in both layouts: a box inside one of them that comes or goes gets a
+        // piece of its own and a blank space in the folder's pictures. Inside a folder that
+        // itself comes or goes, it just rides along in the folder's picture.
+        let movingTop = Set(news.filter { $0.depth == 0 && oldByKey[key($0)] != nil }.map(key))
+        var changed = false, removed = false, added = false
         func slice(_ img: CGImage, _ r: CGRect) -> CGImage? {
             let s = layoutScale
             return img.cropping(to: CGRect(x: r.minX * s, y: r.minY * s, width: r.width * s, height: r.height * s).integral)
         }
+        func inside(_ parent: TreemapItem) -> RGB {
+            let fill = Palette.directoryFill(colorIndex: parent.colorIndex, depth: parent.depth, mode: colorMode)
+            return style.nestedPadding >= 1 && parent.expanded ? fill.mix(.black, 0.12) : fill
+        }
         var pieces: [MorphPiece] = []
+        var topIndex: [Key: Int] = [:]
         for depth in 0...1 {
             for it in news where it.depth == depth {
                 let old = oldByKey[key(it)]
                 if old?.rect != it.rect { changed = true }
+                if old == nil {
+                    // New inside a folder that's also new: it comes with the folder.
+                    if depth == 1, it.parent >= 0, !movingTop.contains(key(items[it.parent])) { continue }
+                    added = true
+                    if depth == 1, let pi = topIndex[key(items[it.parent])] {
+                        pieces[pi].newMasks.append(it.rect)
+                        pieces[pi].maskColor = inside(items[it.parent])
+                    }
+                }
+                if depth == 0 { topIndex[key(it)] = pieces.count }
                 pieces.append(MorphPiece(from: old?.rect, to: it.rect, oldSlice: old.flatMap { slice(oldImage, $0.rect) },
                                          newSlice: slice(newImage, it.rect)))
             }
             // Boxes that went away go on top, so they're seen shrinking away.
             for it in olds where it.depth == depth && !newKeys.contains(key(it)) {
                 changed = true
+                if depth == 1, it.parent >= 0 {
+                    let parent = oldItems[it.parent]
+                    guard movingTop.contains(key(parent)) else { continue }
+                    if let pi = topIndex[key(parent)] {
+                        pieces[pi].oldMasks.append(it.rect)
+                        pieces[pi].maskColor = inside(parent)
+                    }
+                }
+                removed = true
                 pieces.append(MorphPiece(from: it.rect, to: nil, oldSlice: slice(oldImage, it.rect), newSlice: nil))
             }
         }
         guard changed else { return }
-        var t = Transition(start: CACurrentMediaTime(), duration: 0.38, kind: .morph, oldImage: oldImage, newImage: newImage)
+        let speed = self.speed
+        let removeTime = removed ? 0.2 * speed : 0
+        let moveTime = 0.3 * speed
+        let addTime = added ? 0.2 * speed : 0
+        var t = Transition(start: CACurrentMediaTime(), duration: removeTime + moveTime + addTime, kind: .morph,
+                           removeTime: removeTime, moveTime: moveTime, oldImage: oldImage, newImage: newImage)
         t.pieces = pieces
         transition = t
         startDisplayLink()
@@ -365,21 +525,43 @@ final class TreemapNSView: NSView {
     }
 
     private func drawTransition(_ tr: Transition, _ ctx: CGContext) {
-        let raw = min(1, max(0, (CACurrentMediaTime() - tr.start) / tr.duration))
-        let t = CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
+        let elapsed = CACurrentMediaTime() - tr.start
+        func ease(_ raw: Double) -> CGFloat {
+            let raw = min(1, max(0, raw))
+            return CGFloat(raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2)
+        }
+        let t = ease(elapsed / tr.duration)
         let b = CGRect(origin: .zero, size: layoutSize)
         if tr.kind == .morph {
+            let addTime = tr.duration - tr.removeTime - tr.moveTime
+            let goT = tr.removeTime > 0 ? ease(elapsed / tr.removeTime) : 1
+            let moveT = ease((elapsed - tr.removeTime) / tr.moveTime)
+            let comeT = addTime > 0 ? ease((elapsed - tr.removeTime - tr.moveTime) / addTime) : 1
             func point(_ r: CGRect) -> CGRect { CGRect(x: r.midX, y: r.midY, width: 0, height: 0) }
+            /// A folder's picture with the spaces of boxes that come or go painted over.
+            func draw(_ img: CGImage, from base: CGRect, in frame: CGRect, masks: [CGRect], color: RGB, alpha: CGFloat) {
+                guard !masks.isEmpty else { drawImage(img, in: frame, ctx: ctx, alpha: alpha); return }
+                ctx.saveGState()
+                ctx.setAlpha(alpha)
+                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                drawImage(img, in: frame, ctx: ctx)
+                ctx.setFillColor(color.cg())
+                for m in masks { ctx.fill(mapRect(m, from: base, to: frame)) }
+                ctx.endTransparencyLayer()
+                ctx.restoreGState()
+            }
             for p in tr.pieces {
                 switch (p.from, p.to) {
                 case let (from?, to?):
-                    let frame = lerp(from, to, t)
-                    if let n = p.newSlice { drawImage(n, in: frame, ctx: ctx) }
-                    if let o = p.oldSlice { drawImage(o, in: frame, ctx: ctx, alpha: 1 - t) }
+                    let frame = lerp(from, to, moveT)
+                    if let n = p.newSlice { draw(n, from: to, in: frame, masks: p.newMasks, color: p.maskColor, alpha: 1) }
+                    if let o = p.oldSlice, moveT < 1 {
+                        draw(o, from: from, in: frame, masks: p.oldMasks, color: p.maskColor, alpha: 1 - moveT)
+                    }
                 case let (nil, to?):
-                    if let n = p.newSlice { drawImage(n, in: lerp(point(to), to, t), ctx: ctx, alpha: t) }
+                    if comeT > 0, let n = p.newSlice { drawImage(n, in: lerp(point(to), to, comeT), ctx: ctx, alpha: comeT) }
                 case let (from?, nil):
-                    if let o = p.oldSlice { drawImage(o, in: lerp(from, point(from), t), ctx: ctx, alpha: 1 - t) }
+                    if goT < 1, let o = p.oldSlice { drawImage(o, in: lerp(from, point(from), goT), ctx: ctx, alpha: 1 - goT) }
                 case (nil, nil): break
                 }
             }
@@ -616,6 +798,9 @@ final class TreemapNSView: NSView {
         menu.addItem(.separator())
         add("Zoom In", .zoomIn, symbol: "plus.magnifyingglass", enabled: actionable && node.isDirectory && node !== root)
         add("Rescan", .rescan, symbol: "arrow.clockwise", enabled: !isScanning)
+        if item.kind == .directory && node !== root {
+            add("New Scan of This Folder", .newScan, symbol: "plus.viewfinder", enabled: actionable)
+        }
         add("Hide", .ignore, symbol: "eye.slash", enabled: node !== root)
         if isScanning && node.isDirectory && node.flags.contains(.scanning) && item.kind == .directory {
             add("Skip This Folder", .skip, symbol: "forward", enabled: true)

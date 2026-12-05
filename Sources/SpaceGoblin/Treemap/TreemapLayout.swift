@@ -168,7 +168,7 @@ enum TreemapLayout {
         for (i, raw) in rects.enumerated() {
             let isFolder = i < shown.count && shown[i].kind == .directory && !drawsAsFile(shown[i], style)
             let isFileLike = (i < shown.count && !isFolder) || i == aggIndex
-            let g = isFileLike ? style.fileGap : style.boxGap
+            let g = isFileLike ? style.fileGap : depth == 0 ? (style.topLevelGap ?? style.boxGap) : style.boxGap
             let r = align(raw).insetBy(dx: g, dy: g)
             guard r.width >= 1, r.height >= 1 else { continue }
             let ci = colorIndex ?? (i % Palette.bases.count)

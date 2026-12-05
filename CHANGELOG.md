@@ -7,6 +7,29 @@ and shown in a bottom corner of the app (e.g. `v2.1`); the build number is in Ab
   or behavior changes, PATCH for bug fixes and small tweaks, MAJOR for a rewrite.
 - **Build** (`CFBundleVersion`): a whole number that goes up by one with every version.
 
+## 2.21.0 (build 25) — 2026-12-04
+
+- **The Hide/Show menu points things out on the map.** While the mouse is on Free Space,
+  Unreadable & System Space, Still Scanning Space, Hidden Files or Restricted Files, those boxes
+  get a yellow outline and the rest of the map dims (when that thing is shown; small items lumped
+  together are outlined if any of them count).
+- **Animation speed setting** (Settings → General → Zoom and hide animations): Off, Slow, Normal
+  or Fast, in place of the on/off switch.
+- **Hold Shift as an animation starts for slow motion**, as older macOS did with its animations.
+- **Hiding and showing animate in steps:** something hidden goes away first and leaves a blank
+  space, then the rest close the gap; for something shown again, the rest make room first, then
+  it appears.
+- **Spacing presets instead of sliders** (Settings → Map Appearance → Spacing): Cozy (the old
+  defaults) and Compact (corners 4 pt, no space between boxes except a hairline between top-level
+  folders, 2 pt inside folders, 0.5 pt around files). Earlier slider settings go back to Cozy.
+- **Rescan (the toolbar button and ⌘R) rescans the folder you're looking at** and stays there;
+  at the top it rescans everything. Its hover text names the folder, and its right-click menu
+  adds Rescan Everything when you're in a folder.
+- **New Scan of This Folder** in the right-click menu of folders in the path and on the map: a
+  separate scan of just that folder. The scan you were in is kept (it's on the Home screen).
+- **Fix:** the startup disk showed as "/" in hover text (the path's tooltip and Rescan's); it's
+  now "Macintosh HD (/)".
+
 ## 2.20.0 (build 24) — 2026-12-04
 
 - **Hide is now Hide/Show** in the toolbar button, its menu and Settings (tab and heading).

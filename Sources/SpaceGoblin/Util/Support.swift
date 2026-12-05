@@ -61,6 +61,11 @@ enum Fmt {
     static func date(_ d: Date) -> String { dateFormatter.string(from: d) }
     static func shortDate(_ d: Date) -> String { shortDateFormatter.string(from: d) }
     static func abbreviate(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
+    /// What to call an item in hover text and toasts: its path, except a disk, whose path can be
+    /// just "/" (the startup disk), goes by its name.
+    @MainActor static func place(_ node: FileNode) -> String {
+        node.isRoot && node.path == "/" ? "\(node.displayName) (/)" : abbreviate(node.path)
+    }
 
     static func duration(_ t: TimeInterval) -> String {
         if t < 60 { return String(format: "%.1fs", t) }

@@ -52,6 +52,12 @@ struct ContentView: View {
         (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
     }
 
+    private var rescanHelp: String {
+        if model.isScanning { return "Start this scan over (⌘R)" }
+        if let f = model.rescanTarget { return "Rescan “\(f.displayName)” (⌘R)" }
+        return "Rescan “\(model.root.map(Fmt.place) ?? "")” (⌘R)"
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         // Home has no toolbar buttons: its own big New Scan button (and ⌘O) covers scanning.
@@ -80,13 +86,15 @@ struct ContentView: View {
                 IgnoreMenu(model: model)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { model.rescanAll() } label: {
+                Button { model.rescanCurrent() } label: {
                     Label(model.isScanning ? "Restart Scan" : "Rescan", systemImage: "arrow.clockwise")
                 }
-                .help(model.isScanning ? "Start this scan over (⌘R)" : "Rescan “\(model.session.map { Fmt.abbreviate($0.path) } ?? "")” (⌘R)")
+                .help(rescanHelp)
                 .disabled(model.session == nil)
                 .toolbarContextMenu {
-                    [ClosureMenuItem(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }]
+                    var items = [ClosureMenuItem(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanCurrent() }]
+                    if model.rescanTarget != nil { items.append(ClosureMenuItem("Rescan Everything") { model.rescanAll() }) }
+                    return items
                 }
             }
             // Rescan and List each get their own button shape instead of sharing one.
@@ -210,11 +218,13 @@ Text("Number of Files sizes each box by how many files are inside it, instead of
                 }
             }
             Section {
-                Toggle("Animate zooming and hiding", isOn: $prefs.animateZoom)
+                Picker("Zoom and hide animations", selection: $prefs.animationSpeed) {
+                    ForEach(AnimationSpeed.allCases) { Text($0.title).tag($0) }
+                }
             } header: {
                 Text("Behavior")
             } footer: {
-                Text("When something is hidden or shown again, the boxes slide to their new places, so it’s easy to see what changed.")
+                Text("When something is hidden, it goes away first and then the other boxes close the gap; when something is shown again, the boxes make room first and then it appears. Hold Shift as an animation starts to see it in slow motion.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -266,15 +276,14 @@ private struct AppearanceSettings: View {
                 Text("Turning folder names off, or off below a level, also removes their name strips, which leaves room for more boxes. File names includes sizes and the labels on blocks like free space.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Shape and Spacing") {
-                AppearanceSlider(title: "Corner rounding", value: $prefs.cornerRadius, range: 0...12, step: 1,
-                                 format: { $0 == 0 ? "Square" : "\(Int($0)) pt" })
-                AppearanceSlider(title: "Space between boxes", value: $prefs.boxGap, range: 0...6, step: 0.5,
-                                 format: pointsLabel)
-                AppearanceSlider(title: "Space inside folders", value: $prefs.nestedPadding, range: 0...12, step: 1,
-                                 format: pointsLabel)
-                AppearanceSlider(title: "Space between files", value: $prefs.fileGap, range: 0...4, step: 0.5,
-                                 format: pointsLabel)
+            Section {
+                Picker("Spacing", selection: $prefs.spacing) {
+                    ForEach(SpacingPreset.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Cozy leaves room around and inside every box. Compact packs them tight, with a thin line between the top-level folders, so more fits.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Button("Reset Appearance") { prefs.resetAppearance() }
@@ -437,10 +446,6 @@ enum FolderNameDepth {
         default: "\(n) levels deep"
         }
     }
-}
-
-private func pointsLabel(_ v: Double) -> String {
-    v == 0 ? "None" : (v == v.rounded() ? "\(Int(v)) pt" : String(format: "%.1f pt", v))
 }
 
 /// A labeled slider with its current value, for the map appearance settings.

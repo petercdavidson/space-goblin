@@ -93,6 +93,61 @@ struct HideRules: Codable, Equatable {
     var count: Int { [freeSpace, unaccounted, unscanned, hidden, restricted].filter { $0 }.count }
 }
 
+/// The map's spacing (Settings → Map Appearance → Spacing).
+enum SpacingPreset: String, CaseIterable, Identifiable {
+    /// Room around and inside every box (the original look).
+    case cozy
+    /// Boxes packed tight, with a hairline between the top-level folders.
+    case compact
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .cozy: "Cozy"
+        case .compact: "Compact"
+        }
+    }
+
+    func apply(to s: inout TreemapStyle) {
+        switch self {
+        case .cozy:
+            s.cornerRadius = TreemapStyle.defaultCornerRadius
+            s.boxGap = TreemapStyle.defaultBoxGap
+            s.topLevelGap = nil
+            s.nestedPadding = TreemapStyle.defaultNestedPadding
+            s.fileGap = TreemapStyle.defaultFileGap
+        case .compact:
+            s.cornerRadius = 4
+            s.boxGap = 0
+            s.topLevelGap = 0.25  // 0.5 pt between top-level folders
+            s.nestedPadding = 2
+            s.fileGap = 0.5
+        }
+    }
+}
+
+/// How fast zooming and hiding animate.
+enum AnimationSpeed: String, CaseIterable, Identifiable {
+    case off, slow, normal, fast
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .slow: "Slow"
+        case .normal: "Normal"
+        case .fast: "Fast"
+        }
+    }
+    /// Multiplies the animations' lengths.
+    var factor: Double {
+        switch self {
+        case .off: 0
+        case .slow: 2
+        case .normal: 1
+        case .fast: 0.55
+        }
+    }
+}
+
 /// How the map is drawn: corner rounding, spacing, text. Passed to layout and rendering.
 struct TreemapStyle: Equatable {
     static let defaultCornerRadius: Double = 4
@@ -105,6 +160,8 @@ struct TreemapStyle: Equatable {
     var cornerRadius: CGFloat = defaultCornerRadius
     /// Space around each folder box (so twice this between neighboring folders).
     var boxGap: CGFloat = defaultBoxGap
+    /// If set, the space around each top-level box instead of `boxGap`.
+    var topLevelGap: CGFloat?
     /// Space between a folder's edge and the boxes inside it.
     var nestedPadding: CGFloat = defaultNestedPadding
     /// Space around each file (so twice this between neighboring files).
@@ -154,7 +211,7 @@ final class Preferences {
     var liveUpdates: LiveUpdates { didSet { defaults.set(liveUpdates.rawValue, forKey: "liveUpdates") } }
     /// The list of the current folder's items, beside the map.
     var showList: Bool { didSet { defaults.set(showList, forKey: "showList") } }
-    var animateZoom: Bool { didSet { defaults.set(animateZoom, forKey: "animateZoom") } }
+    var animationSpeed: AnimationSpeed { didSet { defaults.set(animationSpeed.rawValue, forKey: "animationSpeed") } }
     // Hide defaults for new scans (Settings → Hide). Each scan keeps its own copy (`hideByScan`),
     // changed from the Hide menu, so changing these doesn't touch scans already open or saved.
     // (Before 2.17 these applied to every scan; the keys are the same.)
@@ -171,10 +228,7 @@ final class Preferences {
     var hiddenByScan: [String: [String]] { didSet { defaults.set(hiddenByScan, forKey: "hiddenByScan") } }
 
     // Map appearance (see `TreemapStyle`).
-    var cornerRadius: Double { didSet { defaults.set(cornerRadius, forKey: "cornerRadius") } }
-    var boxGap: Double { didSet { defaults.set(boxGap, forKey: "boxGap") } }
-    var nestedPadding: Double { didSet { defaults.set(nestedPadding, forKey: "nestedPadding") } }
-    var fileGap: Double { didSet { defaults.set(fileGap, forKey: "fileGap") } }
+    var spacing: SpacingPreset { didSet { defaults.set(spacing.rawValue, forKey: "spacing") } }
     var textScale: Double { didSet { defaults.set(textScale, forKey: "textScale") } }
     var showFileNames: Bool { didSet { defaults.set(showFileNames, forKey: "showFileNames") } }
     var folderNameDepth: Int { didSet { defaults.set(folderNameDepth, forKey: "folderNameDepth") } }
@@ -198,10 +252,6 @@ final class Preferences {
         let d = UserDefaults.standard
         d.register(defaults: [
             "animateZoom": true,
-            "cornerRadius": TreemapStyle.defaultCornerRadius,
-            "boxGap": TreemapStyle.defaultBoxGap,
-            "nestedPadding": TreemapStyle.defaultNestedPadding,
-            "fileGap": TreemapStyle.defaultFileGap,
             "textScale": TreemapStyle.defaultTextScale,
             "showFileNames": true,
             "listWidth": 300.0,
@@ -212,7 +262,10 @@ final class Preferences {
         liveUpdates = LiveUpdates(rawValue: d.string(forKey: "liveUpdates") ?? "") ?? .fast
         showList = d.bool(forKey: "showList")
         d.removeObject(forKey: "showHoverInfo")  // removed in 2.15: hover info is always on
-        animateZoom = d.bool(forKey: "animateZoom")
+        // Before 2.21 animation was just on or off.
+        animationSpeed = AnimationSpeed(rawValue: d.string(forKey: "animationSpeed") ?? "")
+            ?? (d.object(forKey: "animateZoom") != nil && !d.bool(forKey: "animateZoom") ? .off : .normal)
+        d.removeObject(forKey: "animateZoom")
         hideHidden = d.bool(forKey: "hideHidden")
         hideRestricted = d.bool(forKey: "hideRestricted")
         hideFreeSpace = d.bool(forKey: "hideFreeSpace")
@@ -230,10 +283,9 @@ final class Preferences {
         }
         hiddenByScan = byScan
         hideByScan = d.data(forKey: "hideByScan").flatMap { try? JSONDecoder().decode([String: HideRules].self, from: $0) } ?? [:]
-        cornerRadius = d.double(forKey: "cornerRadius")
-        boxGap = d.double(forKey: "boxGap")
-        nestedPadding = d.double(forKey: "nestedPadding")
-        fileGap = d.double(forKey: "fileGap")
+        // Before 2.21 spacing was set with sliders; those settings give way to the presets.
+        spacing = SpacingPreset(rawValue: d.string(forKey: "spacing") ?? "") ?? .cozy
+        for k in ["cornerRadius", "boxGap", "nestedPadding", "fileGap"] { d.removeObject(forKey: k) }
         textScale = d.double(forKey: "textScale")
         // Before 2.13 one Show Text setting covered both; carry it over once.
         if d.object(forKey: "showText") != nil {
@@ -256,18 +308,16 @@ final class Preferences {
     }
 
     var style: TreemapStyle {
-        TreemapStyle(cornerRadius: cornerRadius, boxGap: boxGap, nestedPadding: nestedPadding, fileGap: fileGap,
-                     textScale: textScale, showFileNames: showFileNames, folderNameDepth: folderNameDepth,
-                     combineChains: combineChains, packagesAsFiles: packagesAsFiles, sizeBy: sizeBy,
-                     fullSizeOnlineOnly: fullSizeOnlineOnly, onlineLook: onlineLook, fileTypes: fileTypes)
+        var s = TreemapStyle(textScale: textScale, showFileNames: showFileNames, folderNameDepth: folderNameDepth,
+                             combineChains: combineChains, packagesAsFiles: packagesAsFiles, sizeBy: sizeBy,
+                             fullSizeOnlineOnly: fullSizeOnlineOnly, onlineLook: onlineLook, fileTypes: fileTypes)
+        spacing.apply(to: &s)
+        return s
     }
 
     /// Puts rounding, spacing and text back the way they come.
     func resetAppearance() {
-        cornerRadius = TreemapStyle.defaultCornerRadius
-        boxGap = TreemapStyle.defaultBoxGap
-        nestedPadding = TreemapStyle.defaultNestedPadding
-        fileGap = TreemapStyle.defaultFileGap
+        spacing = .cozy
         textScale = TreemapStyle.defaultTextScale
         showFileNames = true
         folderNameDepth = 0

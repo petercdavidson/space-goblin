@@ -69,7 +69,7 @@ enum Snapshot {
         guard let r = result else { print("scan failed"); exit(1) }
         let view = TreemapNSView(frame: CGRect(x: 0, y: 0, width: 1200, height: 760))
         view.update(root: r.root, version: 1, selection: nil, colorMode: Preferences.shared.colorMode,
-                    animate: false, scanning: scanning, scanEstimate: nil, style: Preferences.shared.style)
+                    animationFactor: 0, scanning: scanning, scanEstimate: nil, style: Preferences.shared.style)
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
         view.cacheDisplay(in: view.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }

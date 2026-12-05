@@ -62,7 +62,7 @@ struct TreemapScreen: View {
     private var mapColumn: some View {
         VStack(spacing: 0) {
             TreemapRepresentable(model: model, root: model.focus, version: model.treeVersion,
-                                 selection: model.selection, colorMode: prefs.colorMode, animate: prefs.animateZoom,
+                                 selection: model.selection, colorMode: prefs.colorMode, animationFactor: prefs.animationSpeed.factor,
                                  scanning: model.isScanning, scanEstimate: model.scanEstimate, style: prefs.style)
                 .overlay { HoverOverlay(model: model) }
                 .overlay {
@@ -117,7 +117,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     let version: Int
     let selection: FileNode?
     let colorMode: ColorMode
-    let animate: Bool
+    let animationFactor: Double
     let scanning: Bool
     let scanEstimate: Int64?
     let style: TreemapStyle
@@ -139,7 +139,7 @@ struct TreemapRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ v: TreemapNSView, context: Context) {
-        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animate: animate, scanning: scanning, scanEstimate: scanEstimate, style: style)
+        v.update(root: root, version: version, selection: selection, colorMode: colorMode, animationFactor: animationFactor, scanning: scanning, scanEstimate: scanEstimate, style: style)
     }
 }
 
@@ -216,15 +216,19 @@ struct BreadcrumbBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CrumbButtonStyle(highlights: !isLast))
-        .help(node.path)
+        .help(Fmt.place(node))
         .toolbarContextMenu {
             let rescan = ClosureMenuItem("Rescan") { model.rescan(node) }
             // A folder can't be rescanned while a scan runs (the whole location can: it restarts).
             rescan.isEnabled = !model.isScanning || node.isRoot
-            return [ClosureMenuItem("Show in Finder") { model.perform(.reveal, on: node) },
-                    ClosureMenuItem("Copy Path") { model.perform(.copyPath, on: node) },
-                    .separator(),
-                    rescan]
+            var items = [ClosureMenuItem("Show in Finder") { model.perform(.reveal, on: node) },
+                         ClosureMenuItem("Copy Path") { model.perform(.copyPath, on: node) },
+                         .separator(),
+                         rescan]
+            if !node.isRoot {
+                items.append(ClosureMenuItem("New Scan of This Folder") { model.newScan(of: node) })
+            }
+            return items
         }
     }
 }
@@ -301,7 +305,7 @@ struct OptionsMenuItems: View {
             Button("Go to Top") { if let r = model.root { model.navigate(to: r) } }
             Divider()
         }
-        Button(model.isScanning ? "Restart Scan" : "Rescan") { model.rescanAll() }
+        Button(model.isScanning ? "Restart Scan" : model.rescanTarget.map { "Rescan “\($0.displayName)”" } ?? "Rescan") { model.rescanCurrent() }
         Button("Show in Finder") { model.performOnSelection(.reveal) }.disabled(!model.isInteractive)
         Divider()
         // The same as Space Goblin → Settings… in the menu bar (gear and ⌘, included).
